@@ -140,6 +140,57 @@ type Op struct {
 	// key — it applies org-wide (e.g. Set-AvailabilityConfig). Not used by
 	// Create (New rarely takes a key).
 	IdentityField string
+	// Switches are boolean parameters sent as true with the op's write calls.
+	// They are for parameters that are no setting of the object but tell the
+	// service how to run the cmdlet, e.g. -BypassSecurityGroupManagerCheck on
+	// Set- and Remove-DistributionGroup, which lifts the rule that only a
+	// manager of a group may change it.
+	//
+	// A switch is sent with every call, or, with Switch.OnError, only after the
+	// call failed without it.
+	//
+	// They are emitted on:
+	//   - Create: the New-* call;
+	//   - Update: every Set-* call, which is the one in Update, the Create of a
+	//     Config resource and the AdoptIdentity branch of Create;
+	//   - Delete: the Remove-* call.
+	//
+	// The member replacement takes its own (MemberCollection.UpdateSwitches).
+	// No other call carries switches, so Generate rejects them where they would
+	// be dropped: on Read, on any op of an Assignment or DataSourceOnly
+	// resource, and on Create and Delete of a Config resource. A switch must
+	// name a field the op does not already fill (an attribute it sends, its
+	// identity).
+	Switches []Switch
+}
+
+// Switch is a boolean cmdlet parameter the generated code sends as true with
+// the calls listed at Op.Switches and MemberCollection.UpdateSwitches.
+type Switch struct {
+	Field   string // params field, e.g. "BypassSecurityGroupManagerCheck"
+	Pointer bool   // the field is a *bool (typed bindings) rather than a bool
+	// OnError, when set, names a provider helper func(error) bool and makes the
+	// switch conditional: the call is first made without it. Only when that
+	// call fails with an error the helper matches is the same call repeated,
+	// once, with the switch set; the result of the second call then counts,
+	// whatever it is. Any other error fails the operation as it does without
+	// switches, and a caller the service accepts at once never sends the switch.
+	//
+	// This is for a switch that needs a permission of its own, which a caller
+	// who gets by without it may not hold: Exchange grants
+	// -BypassSecurityGroupManagerCheck with a different role than
+	// Set-DistributionGroup, so sending it with every call would fail a caller
+	// who manages the group and holds only the latter.
+	//
+	// Each of the two attempts is a whole call with its own retries: a not-found
+	// right after a create and a write conflict (Config.WriteConflict) are
+	// retried within either. On Remove, not-found still means already gone,
+	// also when the second attempt returns it.
+	//
+	// Several conditional switches on one call share the one repeat; each is set
+	// when its own helper matches the error. Empty: the switch is sent with
+	// every call.
+	OnError string
 }
 
 // MemberCollection describes a members sub-collection managed by companion
@@ -157,6 +208,22 @@ type MemberCollection struct {
 	IdentityField string   // key param on the member cmdlets, e.g. "Identity"
 	MembersField  string   // set param on Update-<Noun>Member, e.g. "Members"
 	ReadKeys      []string // read-back object fields for a member's identity, e.g. ["PrimarySmtpAddress","Name"]
+	// UpdateSwitches are sent as true with the Update-<Noun>Member calls (in
+	// Create, its AdoptIdentity branch and Update), with every call or, with
+	// Switch.OnError, after a call failed without them. E.g.
+	// -BypassSecurityGroupManagerCheck: without it Exchange lets only a manager
+	// of the group replace its members, and a group created app-only has none
+	// unless one is configured. Get-<Noun>Member carries no switches.
+	UpdateSwitches []Switch
+	// CreateField, when set, names the params field of the New cmdlet that takes
+	// the initial members (e.g. "Members" on New-DistributionGroup). Create then
+	// passes the configured members with New and makes no Update-<Noun>Member
+	// call: the object exists with its members after one call, so a failing
+	// member write cannot leave an object behind that is missing from state.
+	// The AdoptIdentity branch of Create makes no New call and still replaces
+	// the members. Generate rejects it on a Config resource and without a
+	// Create op, where no New call exists.
+	CreateField string
 }
 
 // Resource is a normalized description of one resource to generate.
@@ -334,6 +401,7 @@ type Config struct {
 	//   firstNonEmptyStr(...string) string
 	//   isNotFound(error) bool
 	//   <WriteConflict>(error) bool                      (when WriteConflict is set)
+	//   <Switch.OnError>(error) bool                     (for each helper a Switch names)
 	//   getInt(map[string]any, string) int64              (when any TypeInt attribute)
 	//   getStateBool(obj map[string]any, stateField, boolField string) bool
 	//     (when any StateField attribute: stateField == "Enabled" case-insensitively,
