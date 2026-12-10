@@ -154,7 +154,12 @@ func (r *widgetResource) Create(ctx context.Context, req resource.CreateRequest,
 			failed = true
 		default:
 			followedUp = true
-			if _, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Svc.SetWidget, sp, isNotFound); err != nil {
+			_, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Svc.SetWidget, sp, isNotFound)
+			if err != nil && isManagerCheck(err) {
+				sp.Bypass = types.BoolValue(true).ValueBoolPointer()
+				_, err = resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Svc.SetWidget, sp, isNotFound)
+			}
+			if err != nil {
 				resp.Diagnostics.AddWarning("Set-Widget after New-Widget failed", "The object was created, but its settings that only Set-Widget accepts were not applied. The state records the configured values. The next plan reads the real ones, drops the recorded value of a write-only setting, which cannot be read, and shows the missing settings as an in-place update. Error: "+err.Error())
 				failed = true
 			} else {
@@ -279,7 +284,12 @@ func (r *widgetResource) Update(ctx context.Context, req resource.UpdateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Svc.SetWidget, sp, isNotFound); err != nil {
+	_, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Svc.SetWidget, sp, isNotFound)
+	if err != nil && isManagerCheck(err) {
+		sp.Bypass = types.BoolValue(true).ValueBoolPointer()
+		_, err = resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Svc.SetWidget, sp, isNotFound)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Set-Widget failed", err.Error())
 		return
 	}

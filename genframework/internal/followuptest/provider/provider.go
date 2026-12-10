@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -13,6 +14,9 @@ import (
 )
 
 func isNotFound(error) bool { return false }
+
+// isManagerCheck is the helper the conditional switch of Set-Widget names.
+func isManagerCheck(err error) bool { return errors.Is(err, svc.ErrNotManager) }
 
 func firstObject(v []map[string]any) map[string]any {
 	if len(v) == 0 {

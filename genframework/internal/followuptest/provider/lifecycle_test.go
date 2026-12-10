@@ -441,3 +441,92 @@ func TestContextEndingDuringTheWaitKeepsTheObject(t *testing.T) {
 		t.Error("the key was set although Set-Widget went through")
 	}
 }
+
+// bypassed reports, per Set-Widget received, whether it carried -Bypass.
+func (h *harness) bypassed() []bool {
+	var out []bool
+	for _, set := range h.svc.Sets {
+		out = append(out, set.Bypass != nil && *set.Bypass)
+	}
+	return out
+}
+
+// The follow-up of a caller who does not manage the widget: Set-Widget goes
+// out without the switch, fails with the manager error and is repeated once
+// with the switch. That second call applies the settings, so there is no
+// warning.
+func TestFollowUpIsRepeatedWithTheSwitch(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.svc.NotManager = true
+	created := h.create(configured)
+	if got := warnings(created.Diagnostics); len(got) != 0 {
+		t.Fatalf("want no warning, got %v", got)
+	}
+	if got := strings.Join(h.svc.Calls[:4], " "); got != "New-Widget Set-Widget Set-Widget Get-Widget" {
+		t.Fatalf("want New, Set, the repeated Set, then the read, got %s", strings.Join(h.svc.Calls, " "))
+	}
+	if got := h.bypassed(); len(got) != 2 || got[0] || !got[1] {
+		t.Fatalf("want the switch on the second Set-Widget only, got %v", got)
+	}
+	if set := h.svc.Sets[1]; set.Hidden == nil || !*set.Hidden || set.Publish == nil || !*set.Publish {
+		t.Errorf("the repeated Set-Widget lost the settings: %+v", set)
+	}
+	if h.pending(created.Private) || !h.svc.Published["w1"] {
+		t.Error("the follow-up went through with the switch, so nothing is pending")
+	}
+	refreshed := h.read(created.State, created.Private)
+	if m := h.model(refreshed.State); !m.Hidden.ValueBool() || !m.Publish.ValueBool() {
+		t.Errorf("after refresh: hidden=%v publish=%v, want both true", m.Hidden, m.Publish)
+	}
+}
+
+// The result of the repeated call counts: when Set-Widget fails with the
+// switch as well, that error is the warning, and the follow-up counts as not
+// gone through.
+func TestFollowUpRepeatedWithTheSwitchCanStillFail(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.svc.NotManager = true
+	h.svc.BypassErr = errors.New("the switch is not available to you")
+	created := h.create(configured)
+	w := created.Diagnostics.Warnings()
+	if len(w) != 1 || w[0].Summary() != "Set-Widget after New-Widget failed" || !strings.Contains(w[0].Detail(), "the switch is not available to you") {
+		t.Fatalf("want the warning with the error of the repeated call, got %v", created.Diagnostics)
+	}
+	if got := h.bypassed(); len(got) != 2 || got[0] || !got[1] {
+		t.Fatalf("want two Set-Widget calls, the second with the switch, got %v", got)
+	}
+	if !h.pending(created.Private) {
+		t.Error("the write-only value is not applied, so the key must be set")
+	}
+}
+
+// Another error is not answered with the switch, a caller the service accepts
+// never sends it, and the switch alone causes no call.
+func TestFollowUpSendsTheSwitchOnlyAfterItsError(t *testing.T) {
+	t.Parallel()
+	// Another error: one call, the warning.
+	h := newHarness(t)
+	h.svc.SetErr = errors.New("refused")
+	if got := warnings(h.create(configured).Diagnostics); len(got) != 1 {
+		t.Fatalf("want one warning, got %v", got)
+	}
+	if got := h.bypassed(); len(got) != 1 || got[0] {
+		t.Errorf("another error: want one Set-Widget without the switch, got %v", got)
+	}
+	// A caller who manages the widget: one call without the switch.
+	h = newHarness(t)
+	h.create(configured)
+	if got := h.bypassed(); len(got) != 1 || got[0] {
+		t.Errorf("accepted caller: want one Set-Widget without the switch, got %v", got)
+	}
+	// Nothing to set: no Set-Widget at all, although the caller would need the
+	// switch for one.
+	h = newHarness(t)
+	h.svc.NotManager = true
+	h.create(map[string]attr.Value{"name": types.StringValue("w1")})
+	if got := strings.Join(h.svc.Calls, " "); got != "New-Widget Get-Widget" {
+		t.Errorf("no Set-only attribute: want New and one read, got %s", got)
+	}
+}

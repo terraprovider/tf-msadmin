@@ -8,8 +8,13 @@ package svc
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
+
+// ErrNotManager is what a caller who does not manage a widget gets from
+// Set-Widget without -Bypass.
+var ErrNotManager = errors.New("this operation can only be performed by a manager of the widget")
 
 // Result is what every cmdlet returns.
 type Result struct{ Value []map[string]any }
@@ -30,6 +35,7 @@ type SetWidgetParams struct {
 	Owners      []string
 	OwnersDelta *Delta
 	Publish     *bool
+	Bypass      *bool // lifts the manager rule, see Service.NotManager
 }
 
 type RemoveWidgetParams struct{ Identity string }
@@ -39,6 +45,12 @@ type Service struct {
 	widgets map[string]map[string]any
 	// SetErr, while set, fails every Set-Widget.
 	SetErr error
+	// NotManager: the caller does not manage the widgets, so Set-Widget fails
+	// with ErrNotManager unless it carries -Bypass.
+	NotManager bool
+	// BypassErr, while set, fails every Set-Widget that carries -Bypass, as for
+	// a caller who may not use the switch.
+	BypassErr error
 	// Calls are the cmdlets received, in order.
 	Calls []string
 	// Sets are the Set-Widget calls received, the failed ones included.
@@ -74,8 +86,14 @@ func (s *Service) SetWidget(_ context.Context, p SetWidgetParams) (Result, error
 	defer s.mu.Unlock()
 	s.Calls = append(s.Calls, "Set-Widget")
 	s.Sets = append(s.Sets, p)
-	if s.SetErr != nil {
+	bypass := p.Bypass != nil && *p.Bypass
+	switch {
+	case s.SetErr != nil:
 		return Result{}, s.SetErr
+	case bypass && s.BypassErr != nil:
+		return Result{}, s.BypassErr
+	case s.NotManager && !bypass:
+		return Result{}, ErrNotManager
 	}
 	w := s.widgets[p.Identity]
 	if w == nil {

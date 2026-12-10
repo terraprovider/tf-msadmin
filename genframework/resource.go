@@ -385,6 +385,13 @@ func genCreateFollowUp(b *bytes.Buffer, cfg Config, r Resource, svc, pkg string)
 	if r.Update.IdentityField != "" {
 		fmt.Fprintf(b, "\t\tsp.%s = ident\n", r.Update.IdentityField)
 	}
+	// The follow-up is a Set like any other, so it carries the switches of the
+	// Update op, in the same way: one without OnError from the start, a
+	// conditional one in a repeat of the call after the error its helper
+	// matches. A group an app-only caller created takes its Set-only attributes
+	// only with -BypassSecurityGroupManagerCheck. The switches alone never
+	// cause the call; followUp does.
+	b.WriteString(switchAssigns("\t\t", "sp", r.Update.Switches))
 	fmt.Fprintf(b, "\t\tfollowUp := false\n")
 	if writeOnly {
 		fmt.Fprintf(b, "\t\twriteOnly, failed := false, false\n")
@@ -438,7 +445,12 @@ func genCreateFollowUp(b *bytes.Buffer, cfg Config, r Resource, svc, pkg string)
 	}
 	fmt.Fprintf(b, "\t\tdefault:\n")
 	fmt.Fprintf(b, "\t\t\tfollowedUp = true\n")
-	fmt.Fprintf(b, "\t\t\tif _, err := %s; err != nil {\n", cfg.writeCall(svc, r.Update.Method, "sp"))
+	setCall := cfg.writeCall(svc, r.Update.Method, "sp")
+	if retry := switchRetry("\t\t\t", "err", "sp", "_, err = "+setCall, r.Update.Switches); retry != "" {
+		fmt.Fprintf(b, "\t\t\t_, err := %s\n%s\t\t\tif err != nil {\n", setCall, retry)
+	} else {
+		fmt.Fprintf(b, "\t\t\tif _, err := %s; err != nil {\n", setCall)
+	}
 	fmt.Fprintf(b, "\t\t\t\tresp.Diagnostics.AddWarning(%q, %q+err.Error())\n%s",
 		setCmd+" after "+newCmd+" failed",
 		"The object was created, but its settings that only "+setCmd+" accepts were not applied. "+next+" Error: ",

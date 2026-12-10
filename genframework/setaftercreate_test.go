@@ -106,6 +106,58 @@ func TestSetAfterCreateIdentityIsName(t *testing.T) {
 	}
 }
 
+// TestSetAfterCreateCarriesUpdateSwitches checks that the follow-up Set-* is
+// sent with the switches of the Update op, as the Set-* of Update is, and that
+// the switches alone do not cause the call.
+func TestSetAfterCreateCarriesUpdateSwitches(t *testing.T) {
+	const setCall = "resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.EXO.SetMailbox, sp, isNotFound)"
+
+	// A switch without OnError: set before the gate, sent with the one call.
+	cfg, r := mailboxFixture()
+	r.Update.Switches = []Switch{{Field: "BypassSecurityGroupManagerCheck", Pointer: true}}
+	create := methodBody(t, genOne(t, cfg, r), "Create")
+	sp := strings.Index(create, "sp := exo.SetMailboxParams{}")
+	sw := strings.Index(create, "sp.BypassSecurityGroupManagerCheck = ")
+	gate := strings.Index(create, "followUp := false")
+	if sp < 0 || sw < sp || gate < sw {
+		t.Fatalf("the follow-up must set the switch between the params and the followUp gate:\n%s", create)
+	}
+	if strings.Count(create, "followUp = true") == 0 || strings.Contains(create[sw:gate], "followUp = true") {
+		t.Fatalf("a switch must not cause the follow-up call:\n%s", create)
+	}
+	// The call still waits for an attribute: its gate lies between the switch
+	// and the call.
+	skip, call := strings.Index(create, "case !followUp:"), strings.Index(create, "r.client.EXO.SetMailbox, sp")
+	if skip < gate || call < skip {
+		t.Fatalf("the follow-up call must be skipped when only the switch is set:\n%s", create)
+	}
+
+	// A conditional switch: the call goes out without it and is repeated once
+	// with it when the helper matches the error. Only the second result decides
+	// between the warning and the wait.
+	r.Update.Switches = conditional()
+	create = methodBody(t, genOne(t, cfg, r), "Create")
+	wantAll(t, create, "\t\tdefault:\n\t\t\tfollowedUp = true\n\t\t\t_, err := "+setCall+"\n"+
+		retried("\t\t\t", "err", "sp", "_, err = "+setCall)+
+		"\t\t\t\tresp.Diagnostics.AddWarning(\"Set-Mailbox after New-Mailbox failed\",")
+	if n := strings.Count(create, bypassField+" = "); n != 1 {
+		t.Errorf("want the conditional switch set in the repeat only, got %d assignments:\n%s", n, create)
+	}
+	if skip, call := strings.Index(create, "case !followUp:"), strings.Index(create, setCall); skip < 0 || call < skip {
+		t.Fatalf("the follow-up call must be skipped when no attribute is sent:\n%s", create)
+	}
+
+	// Without a Set-only attribute there is no follow-up to carry a switch.
+	for _, switches := range [][]Switch{conditional(), {{Field: "BypassSecurityGroupManagerCheck", Pointer: true}}} {
+		_, r := mailboxFixture()
+		r.Update.Switches = switches
+		r.Attributes = r.Attributes[:2]
+		if create := methodBody(t, genOne(t, cfg, r), "Create"); strings.Contains(create, "BypassSecurityGroupManagerCheck") {
+			t.Errorf("Create carries a Set switch although it sends no Set-*:\n%s", create)
+		}
+	}
+}
+
 // followUpBlock returns the follow-up block of the generated Create and what
 // follows it, from the read-back on.
 func followUpBlock(t *testing.T, create string) (block, rest string) {
@@ -373,7 +425,8 @@ const widgetGolden = "internal/followuptest/provider/widget_resource.go"
 
 // widgetFixture is the resource of the follow-up fixture package: New-Widget
 // takes only the name, every setting goes to Set-Widget, publish is never read
-// back, and label is kept out of the follow-up.
+// back, and label is kept out of the follow-up. Set-Widget takes -Bypass after
+// the error of a caller who does not manage the widget.
 func widgetFixture() (Config, Resource) {
 	const fx = "github.com/terraprovider/tf-msadmin/genframework/internal/followuptest/"
 	cfg := Config{Package: "provider", ClientsImport: fx + "clients", ClientField: "Svc", BindingsImport: fx + "svc", BindingsPkg: "svc"}
@@ -391,7 +444,7 @@ func widgetFixture() (Config, Resource) {
 		},
 		Create: Op{Method: "NewWidget", Params: "NewWidgetParams"},
 		Read:   Op{Method: "GetWidget", Params: "GetWidgetParams", IdentityField: "Identity"},
-		Update: Op{Method: "SetWidget", Params: "SetWidgetParams", IdentityField: "Identity"},
+		Update: Op{Method: "SetWidget", Params: "SetWidgetParams", IdentityField: "Identity", Switches: []Switch{{Field: "Bypass", Pointer: true, OnError: "isManagerCheck"}}},
 		Delete: Op{Method: "RemoveWidget", Params: "RemoveWidgetParams", IdentityField: "Identity"},
 	}
 	return cfg, r
