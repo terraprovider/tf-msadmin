@@ -1,6 +1,7 @@
 package genframework
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -24,22 +25,45 @@ const (
 	importPlanmodifier       = "github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	importBoolplanmodifier   = "github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	importStringplanmodifier = "github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	importInt64planmodifier  = "github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	importSetplanmodifier    = "github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 )
 
-var registrationHelpers = []registrationHelper{
-	{
-		name:    "replaceIfWriteOnlyRecorded",
-		imports: []string{importContext, importPlanmodifier, importStringplanmodifier},
-		used:    func(r Resource, a Attribute) bool { return !r.DataSourceOnly && a.replaceIfRecorded() },
-		source: `// replaceIfWriteOnlyRecorded forces replacement for a changed write-only
-// create-time value only when state records one. Nothing reads the value
-// back, so an empty state value (e.g. after import) says nothing about what
-// the object was created with; setting it then only records it.
-func replaceIfWriteOnlyRecorded(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-	resp.RequiresReplace = req.StateValue.ValueString() != ""
+// replaceIfRecordedDoc is the comment every replaceIfWriteOnlyRecorded* helper
+// carries.
+const replaceIfRecordedDoc = `// %s forces replacement for a changed write-only
+// create-time %s only when it is configured and state records one. Nothing
+// reads the value back, so an empty state value (null or the zero value, e.g.
+// after import or from before the attribute was write-only) says nothing about
+// what the object was created with; setting it then only records it. An
+// unconfigured value is unknown here whenever anything else changes, and it
+// keeps its state value, so it never replaces.
+`
+
+// replaceIfRecordedHelper returns the replaceIfWriteOnlyRecorded* helper for an
+// attribute type: the plan modifier package, the request type and the test for
+// a recorded state value.
+func replaceIfRecordedHelper(t AttrType, pkgImport, what, reqType, recorded string) registrationHelper {
+	a := Attribute{Type: t}
+	name := a.replaceIfRecordedHelper()
+	pkg := pkgImport[strings.LastIndex(pkgImport, "/")+1:]
+	return registrationHelper{
+		name:    name,
+		imports: []string{importContext, importPlanmodifier, pkgImport},
+		used: func(r Resource, a Attribute) bool {
+			return !r.DataSourceOnly && a.replaceIfRecorded() && a.replaceIfRecordedHelper() == name
+		},
+		source: fmt.Sprintf(replaceIfRecordedDoc, name, what) +
+			fmt.Sprintf("func %s(_ context.Context, req planmodifier.%s, resp *%s.RequiresReplaceIfFuncResponse) {\n\tresp.RequiresReplace = !req.ConfigValue.IsNull() && %s\n}\n",
+				name, reqType, pkg, recorded),
+	}
 }
-`,
-	},
+
+var registrationHelpers = []registrationHelper{
+	replaceIfRecordedHelper(TypeString, importStringplanmodifier, "value", "StringRequest", `req.StateValue.ValueString() != ""`),
+	replaceIfRecordedHelper(TypeBool, importBoolplanmodifier, "switch", "BoolRequest", "req.StateValue.ValueBool()"),
+	replaceIfRecordedHelper(TypeInt, importInt64planmodifier, "value", "Int64Request", "req.StateValue.ValueInt64() != 0"),
+	replaceIfRecordedHelper(TypeStringSet, importSetplanmodifier, "set", "SetRequest", "len(req.StateValue.Elements()) > 0"),
 	{
 		name:    "failOnChangeBool",
 		imports: []string{importContext, importPlanmodifier, importBoolplanmodifier},

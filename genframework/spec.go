@@ -33,7 +33,7 @@ type Attribute struct {
 	Required    bool     // Required (mandatory create key)
 	Computed    bool     // Computed (server-populated / normalised)
 	Sensitive   bool     // Sensitive value
-	Replace     bool     // RequiresReplace (create-time-only)
+	Replace     bool     // create-time-only: a change replaces the object; for a non-Required one only a configured change
 	Description string   // schema description
 	InCreate    bool     // pass to the create params
 	InUpdate    bool     // pass to the update params
@@ -46,9 +46,11 @@ type Attribute struct {
 	// read (e.g. a site script's Content). The generated readInto skips it, so a
 	// refresh never clobbers the configured/state value; create/update still send
 	// it and reconcile keeps the configured value authoritative. An unconfigured
-	// non-Required one is stored as null after apply. With Replace on a
-	// TypeString, an empty state value (e.g. after import) does not force
-	// replacement: setting the value then only records it.
+	// non-Required one is stored as null after apply. With Replace, a state
+	// value that records nothing (null or the zero value: "", false, 0, an
+	// empty set; e.g. after import, or read back before the attribute was
+	// write-only) does not force replacement: setting the value then only
+	// records it.
 	WriteOnly bool
 	// SettleReads raises the number of consecutive reflecting reads the wait
 	// after a Set-* needs (resourcex.ReflectedReads, 2, by default) when that
