@@ -96,6 +96,15 @@ func (r Resource) validate() error {
 		if a.Object && a.Type != TypeString {
 			return fmt.Errorf("attribute %s: Object requires TypeString", a.TFName)
 		}
+		if a.SkipSetAfterCreate && (!a.InUpdate || a.InCreate) {
+			// Only such an attribute can be part of the follow-up at all.
+			return fmt.Errorf("attribute %s: SkipSetAfterCreate requires an attribute only Set-* accepts (InUpdate and not InCreate)", a.TFName)
+		}
+		if a.SkipSetAfterCreate && a.WriteOnly {
+			// Create would record the configured value without sending it, no read
+			// shows that it is missing, and so no plan would ever send it.
+			return fmt.Errorf("attribute %s: SkipSetAfterCreate cannot be combined with WriteOnly: no read shows the value Create did not send, so no plan would send it", a.TFName)
+		}
 		if a.Delta && a.Type != TypeStringSet {
 			return fmt.Errorf("attribute %s: Delta requires TypeStringSet", a.TFName)
 		}
@@ -691,6 +700,95 @@ func (a Attribute) writeStmt(pv string, site writeSite) string {
 		return fmt.Sprintf("if !plan.%s.IsUnknown() {\n%s.%s = %s\n}\n", f, pv, f, a.planValue())
 	default:
 		return fmt.Sprintf("%s.%s = %s\n", pv, f, a.planValue())
+	}
+}
+
+// followUpAttrs returns the attributes Create writes with a follow-up Set-*
+// call (see Resource.SetAfterCreate): those Set-* accepts and New-* does not.
+func (r Resource) followUpAttrs() []Attribute {
+	if !r.SetAfterCreate || r.Config || r.Update.Method == "" {
+		return nil
+	}
+	var out []Attribute
+	for _, a := range r.Attributes {
+		if a.InUpdate && !a.InCreate && !a.SkipSetAfterCreate {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// reflectsAsString reports whether a read shows the attribute as the plain
+// string that was written, so a wait can compare the two (see
+// reconcile.ReflectsFields). Object values are normalized by the API and mapped
+// strings are read from another property.
+func (a Attribute) reflectsAsString() bool {
+	return a.Type == TypeString && !a.Object && len(a.StateMap) == 0
+}
+
+// followUpWriteOnly returns the follow-up attributes that are never read back.
+// After a failed follow-up only the state could tell that they are missing, and
+// the state has to record the configured value (see genCreateFollowUp).
+func (r Resource) followUpWriteOnly() []Attribute {
+	var out []Attribute
+	for _, a := range r.followUpAttrs() {
+		if a.WriteOnly {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// nullValue renders the null value of the attribute's model field.
+func (a Attribute) nullValue() string {
+	if a.Type == TypeStringSet {
+		return "types.SetNull(types.StringType)"
+	}
+	return "types." + a.tfType() + "Null()"
+}
+
+// followUpStmt renders the assignment of a configured attribute into the params
+// of Create's follow-up Set-* (pv), terminated by a newline. In scope: plan (the
+// planned values, known and configured here) and the diagnostics variable diags
+// for values that cannot be converted. With want, a string that is sent is also
+// recorded in that map under its read-back field, for the read-back to wait
+// for.
+//
+// Each assignment sets followUp, and nothing else does: the call is made only
+// for what goes on the wire, and an attribute that puts nothing there must not
+// cause a Set-* that carries the identity alone. That rules out:
+//   - the zero value of a value field ("", false, 0). The bindings cannot tell
+//     it from a field that was not set and drop it; only a pointer field
+//     (PointerParam) carries it;
+//   - an Object value the provider's objectParam turns into nil;
+//   - an empty Delta list (see below).
+//
+// The object is new and not read yet, so there is nothing to compare with or
+// to remove: a full-replace set is sent as configured, [] included, and a Delta
+// list is sent only when it has values. An empty Delta list sends nothing: the
+// API ignores [], and a Remove delta would need the values New-* left.
+func (a Attribute) followUpStmt(pv, diags, want string) string {
+	f := a.Field
+	sent := "followUp = true\n"
+	if want != "" {
+		sent += fmt.Sprintf("%s[%q] = plan.%s\n", want, a.APIName, f)
+	}
+	switch {
+	case a.Type == TypeStringSet && a.Delta:
+		return fmt.Sprintf("if v := toStringSlice(ctx, plan.%s, &%s); len(v) > 0 {\n%s.%s = append([]string{}, v...)\n%s}\n", f, diags, pv, f, sent)
+	case a.Type == TypeStringSet:
+		return fmt.Sprintf("%s.%s = append([]string{}, toStringSlice(ctx, plan.%s, &%s)...)\n%s", pv, f, f, diags, sent)
+	case a.Object:
+		return fmt.Sprintf("if v := objectParam(plan.%s.ValueString()); v != nil {\n%s.%s = v\n%s}\n", f, pv, f, sent)
+	case a.PointerParam:
+		// The same guard as every other write of a pointer field (see writeStmt).
+		return fmt.Sprintf("if !plan.%s.IsUnknown() {\n%s.%s = %s\n%s}\n", f, pv, f, a.planValue(), sent)
+	case a.Type == TypeBool:
+		return fmt.Sprintf("if plan.%s.ValueBool() {\n%s.%s = true\n%s}\n", f, pv, f, sent)
+	case a.Type == TypeInt:
+		return fmt.Sprintf("if v := plan.%s.ValueInt64(); v != 0 {\n%s.%s = v\n%s}\n", f, pv, f, sent)
+	default:
+		return fmt.Sprintf("if v := plan.%s.ValueString(); v != \"\" {\n%s.%s = v\n%s}\n", f, pv, f, sent)
 	}
 }
 
