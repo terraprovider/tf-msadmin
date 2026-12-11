@@ -42,12 +42,15 @@ const replaceIfRecordedDoc = `// %s forces replacement for a changed write-only
 `
 
 // replaceIfRecordedWarning is the warning a replaceIfWriteOnlyRecorded* helper
-// adds when it only records a value: the summary prefix and the detail.
+// adds when it only records a value: the summary prefix and the detail. A plan
+// modifier cannot see whether another attribute replaces the object, and then
+// Create does send the value, so the text holds for an in-place update only.
 const (
-	replaceIfRecordedSummary = "Create-time value only recorded: "
+	replaceIfRecordedSummary = "Create-time value only recorded in an in-place update: "
 	replaceIfRecordedDetail  = "The state records no value for this create-time setting, for example after an import. " +
-		"This plan stores the configured value in the state but does not send it: the object takes it only when it is created. " +
-		"If the object does not have this value yet, recreate it with -replace."
+		"If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. " +
+		"If the object does not have this value yet, recreate it with -replace. " +
+		"If the plan replaces the object anyway, the new object is created with the value."
 )
 
 // replaceIfRecordedHelper returns the replaceIfWriteOnlyRecorded* helper for an

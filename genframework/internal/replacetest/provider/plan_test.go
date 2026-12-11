@@ -206,7 +206,7 @@ func wantReplace(t *testing.T, p planned, want ...string) {
 func onlyRecorded(names ...string) []string {
 	var out []string
 	for _, n := range names {
-		out = append(out, "Create-time value only recorded: "+n)
+		out = append(out, "Create-time value only recorded in an in-place update: "+n)
 	}
 	sort.Strings(out)
 	return out
@@ -218,6 +218,15 @@ func TestPlanAfterImportDoesNotReplace(t *testing.T) {
 	p := planOnly(t, imported(), configured())
 	wantReplace(t, p)
 	wantList(t, "warnings", p.warnings, onlyRecorded(writeOnly...)...)
+}
+
+// Another attribute that forces replacement does not hide the warning (a plan
+// modifier cannot see it); the warning says it holds for an in-place update.
+func TestPlanWarningAlongsideAReplacement(t *testing.T) {
+	config := vals{"name": str("v1"), "notes": str("n"), "region": str("east"), "label": str("blue")}
+	p := planOnly(t, imported(), config)
+	wantReplace(t, p, `AttributeName("region")`)
+	wantList(t, "warnings", p.warnings, onlyRecorded("label")...)
 }
 
 // A zero value configured over an unrecorded one changes nothing on the
