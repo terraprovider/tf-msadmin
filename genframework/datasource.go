@@ -231,6 +231,14 @@ func genPluralDataSource(cfg Config, r Resource) ([]byte, error) {
 	// source (and so leaves it unset for IdentityIsName), but a list element has no
 	// input identity — populate it from the read-back object here.
 	fmt.Fprintf(&b, "\t\te.Identity = types.StringValue(%s)\n", r.identityReadExpr())
+	// read<Noun> leaves a write-only value it never reads as it finds it. In a
+	// list element that is the Go zero value, which for a set has no element
+	// type, and the framework rejects it ("MISSING TYPE"). Make it a typed null.
+	for _, a := range r.Attributes {
+		if a.WriteOnly && !a.DataSourceReads {
+			fmt.Fprintf(&b, "\t\te.%s = %s\n", a.Field, a.nullValue())
+		}
+	}
 	if r.Members != nil {
 		fmt.Fprintf(&b, "\t\te.%s = stringSetValue(ctx, nil)\n", r.Members.Field)
 	}

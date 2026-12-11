@@ -1,11 +1,15 @@
-// Package api is a stand-in for cmdlet bindings, used to compile a generated
-// resource with create-time attributes of every type (see genframework
-// Attribute.Replace and WriteOnly). The plan test never calls it.
+// Package api is an in-memory stand-in for cmdlet bindings, used to exercise a
+// generated resource with create-time attributes of every type (see
+// genframework Attribute.Replace, WriteOnly and DataSourceReads). It returns
+// Label as "<label>_<guid>", the way Exchange returns a unified group's Name,
+// and never returns the other write-only values.
 package api
 
 import (
 	"context"
 	"errors"
+	"sort"
+	"sync"
 )
 
 // ErrNotFound is what a cmdlet returns for a vault that does not exist.
@@ -23,6 +27,7 @@ type NewVaultParams struct {
 	CopyOwner bool
 	Quota     int64
 	Owners    []string
+	Label     string
 }
 
 type GetVaultParams struct{ Identity string }
@@ -34,17 +39,72 @@ type SetVaultParams struct {
 
 type RemoveVaultParams struct{ Identity string }
 
-// Service holds no vaults: every read finds none.
-type Service struct{}
-
-func (s *Service) NewVault(context.Context, NewVaultParams) (Result, error) { return Result{}, nil }
-
-func (s *Service) GetVault(context.Context, GetVaultParams) (Result, error) {
-	return Result{}, ErrNotFound
+// Service holds vaults by name.
+type Service struct {
+	mu     sync.Mutex
+	vaults map[string]map[string]any
 }
 
-func (s *Service) SetVault(context.Context, SetVaultParams) (Result, error) { return Result{}, nil }
+func (s *Service) NewVault(_ context.Context, p NewVaultParams) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.vaults == nil {
+		s.vaults = map[string]map[string]any{}
+	}
+	guid := "g-" + p.Name
+	v := map[string]any{"Identity": p.Name, "Guid": guid, "Name": p.Name, "Notes": p.Notes, "Region": p.Region, "Zone": p.Zone}
+	if p.Label != "" {
+		v["Label"] = p.Label + "_" + guid
+	}
+	s.vaults[p.Name] = v
+	return Result{Value: []map[string]any{copyOf(v)}}, nil
+}
 
-func (s *Service) RemoveVault(context.Context, RemoveVaultParams) (Result, error) {
+// GetVault returns the vault with the identity, or every vault without one.
+func (s *Service) GetVault(_ context.Context, p GetVaultParams) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.Identity == "" {
+		names := make([]string, 0, len(s.vaults))
+		for n := range s.vaults {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		var all []map[string]any
+		for _, n := range names {
+			all = append(all, copyOf(s.vaults[n]))
+		}
+		return Result{Value: all}, nil
+	}
+	v, ok := s.vaults[p.Identity]
+	if !ok {
+		return Result{}, ErrNotFound
+	}
+	return Result{Value: []map[string]any{copyOf(v)}}, nil
+}
+
+func (s *Service) SetVault(_ context.Context, p SetVaultParams) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.vaults[p.Identity]
+	if !ok {
+		return Result{}, ErrNotFound
+	}
+	v["Notes"] = p.Notes
 	return Result{}, nil
+}
+
+func (s *Service) RemoveVault(_ context.Context, p RemoveVaultParams) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.vaults, p.Identity)
+	return Result{}, nil
+}
+
+func copyOf(v map[string]any) map[string]any {
+	c := make(map[string]any, len(v))
+	for k, x := range v {
+		c[k] = x
+	}
+	return c
 }

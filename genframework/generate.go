@@ -105,6 +105,9 @@ func (r Resource) validate() error {
 			// shows that it is missing, and so no plan would ever send it.
 			return fmt.Errorf("attribute %s: SkipSetAfterCreate cannot be combined with WriteOnly: no read shows the value Create did not send, so no plan would send it", a.TFName)
 		}
+		if a.DataSourceReads && !a.WriteOnly {
+			return fmt.Errorf("attribute %s: DataSourceReads requires WriteOnly", a.TFName)
+		}
 		if a.Delta && a.Type != TypeStringSet {
 			return fmt.Errorf("attribute %s: Delta requires TypeStringSet", a.TFName)
 		}

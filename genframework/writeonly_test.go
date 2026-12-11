@@ -52,7 +52,7 @@ func TestWriteOnlyReplaceSkipsEmptyState(t *testing.T) {
 		`"name":          schema.StringAttribute{Required: true, Description: "", PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}}`,
 	)
 	wantAll(t, reg,
-		"func replaceIfWriteOnlyRecorded(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {\n\tresp.RequiresReplace = !req.ConfigValue.IsNull() && req.StateValue.ValueString() != \"\"\n}",
+		"func replaceIfWriteOnlyRecorded(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {\n\tif req.ConfigValue.IsNull() {\n\t\treturn\n\t}\n\tif req.StateValue.ValueString() != \"\" {\n\t\tresp.RequiresReplace = true\n\t\treturn\n\t}\n",
 	)
 }
 

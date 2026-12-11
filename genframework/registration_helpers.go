@@ -37,13 +37,23 @@ const replaceIfRecordedDoc = `// %s forces replacement for a changed write-only
 // after import or from before the attribute was write-only) says nothing about
 // what the object was created with; setting it then only records it. An
 // unconfigured value is unknown here whenever anything else changes, and it
-// keeps its state value, so it never replaces.
+// keeps its state value, so it never replaces. A configured non-zero value over
+// an unrecorded one is only recorded, not sent, so the plan warns about it.
 `
+
+// replaceIfRecordedWarning is the warning a replaceIfWriteOnlyRecorded* helper
+// adds when it only records a value: the summary prefix and the detail.
+const (
+	replaceIfRecordedSummary = "Create-time value only recorded: "
+	replaceIfRecordedDetail  = "The state records no value for this create-time setting, for example after an import. " +
+		"This plan stores the configured value in the state but does not send it: the object takes it only when it is created. " +
+		"If the object does not have this value yet, recreate it with -replace."
+)
 
 // replaceIfRecordedHelper returns the replaceIfWriteOnlyRecorded* helper for an
 // attribute type: the plan modifier package, the request type and the test for
-// a recorded state value.
-func replaceIfRecordedHelper(t AttrType, pkgImport, what, reqType, recorded string) registrationHelper {
+// a non-zero value, a format with one %s for the value (state or plan).
+func replaceIfRecordedHelper(t AttrType, pkgImport, what, reqType, nonZero string) registrationHelper {
 	a := Attribute{Type: t}
 	name := a.replaceIfRecordedHelper()
 	pkg := pkgImport[strings.LastIndex(pkgImport, "/")+1:]
@@ -54,16 +64,19 @@ func replaceIfRecordedHelper(t AttrType, pkgImport, what, reqType, recorded stri
 			return !r.DataSourceOnly && a.replaceIfRecorded() && a.replaceIfRecordedHelper() == name
 		},
 		source: fmt.Sprintf(replaceIfRecordedDoc, name, what) +
-			fmt.Sprintf("func %s(_ context.Context, req planmodifier.%s, resp *%s.RequiresReplaceIfFuncResponse) {\n\tresp.RequiresReplace = !req.ConfigValue.IsNull() && %s\n}\n",
-				name, reqType, pkg, recorded),
+			fmt.Sprintf("func %s(_ context.Context, req planmodifier.%s, resp *%s.RequiresReplaceIfFuncResponse) {\n", name, reqType, pkg) +
+			"\tif req.ConfigValue.IsNull() {\n\t\treturn\n\t}\n" +
+			fmt.Sprintf("\tif %s {\n\t\tresp.RequiresReplace = true\n\t\treturn\n\t}\n", fmt.Sprintf(nonZero, "req.StateValue")) +
+			fmt.Sprintf("\tif %s {\n\t\tresp.Diagnostics.AddAttributeWarning(req.Path, %q+req.Path.String(), %q)\n\t}\n}\n",
+				fmt.Sprintf(nonZero, "req.PlanValue"), replaceIfRecordedSummary, replaceIfRecordedDetail),
 	}
 }
 
 var registrationHelpers = []registrationHelper{
-	replaceIfRecordedHelper(TypeString, importStringplanmodifier, "value", "StringRequest", `req.StateValue.ValueString() != ""`),
-	replaceIfRecordedHelper(TypeBool, importBoolplanmodifier, "switch", "BoolRequest", "req.StateValue.ValueBool()"),
-	replaceIfRecordedHelper(TypeInt, importInt64planmodifier, "value", "Int64Request", "req.StateValue.ValueInt64() != 0"),
-	replaceIfRecordedHelper(TypeStringSet, importSetplanmodifier, "set", "SetRequest", "len(req.StateValue.Elements()) > 0"),
+	replaceIfRecordedHelper(TypeString, importStringplanmodifier, "value", "StringRequest", `%s.ValueString() != ""`),
+	replaceIfRecordedHelper(TypeBool, importBoolplanmodifier, "switch", "BoolRequest", "%s.ValueBool()"),
+	replaceIfRecordedHelper(TypeInt, importInt64planmodifier, "value", "Int64Request", "%s.ValueInt64() != 0"),
+	replaceIfRecordedHelper(TypeStringSet, importSetplanmodifier, "set", "SetRequest", "len(%s.Elements()) > 0"),
 	{
 		name:    "failOnChangeBool",
 		imports: []string{importContext, importPlanmodifier, importBoolplanmodifier},

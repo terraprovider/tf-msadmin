@@ -684,9 +684,12 @@ func genReadInto(b *bytes.Buffer, r Resource, model string) {
 		fmt.Fprintf(b, "\tm.Identity = types.StringValue(%s)\n", r.identityReadExpr())
 	}
 	for _, a := range r.Attributes {
-		if a.WriteOnly {
+		if a.WriteOnly && !a.DataSourceReads {
 			continue // API never returns it; keep the configured/state value
 		}
+		// A DataSourceReads value is read for the data sources; the resource
+		// replaces it with the configured or prior one (reconcileState,
+		// reconcileRead).
 		fmt.Fprintf(b, "\t%s\n", a.readAssign())
 	}
 	fmt.Fprintf(b, "\t_ = ctx\n}\n\n")
@@ -1191,7 +1194,13 @@ func genHelpers(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg s
 	// reconcileState
 	fmt.Fprintf(b, "func (r *%s) reconcileState(cfg, read *%s) {\n", recv, model)
 	for _, a := range r.Attributes {
-		fmt.Fprintf(b, "\tread.%s = reconcile.%s(cfg.%s, read.%s)\n", a.Field, a.keepFn(), a.Field, a.Field)
+		if a.DataSourceReads {
+			// The read value is the API form, never the configured one; storing
+			// it would also count as recorded (see replaceIfRecorded).
+			fmt.Fprintf(b, "\tread.%s = cfg.%s\n", a.Field, a.Field)
+		} else {
+			fmt.Fprintf(b, "\tread.%s = reconcile.%s(cfg.%s, read.%s)\n", a.Field, a.keepFn(), a.Field, a.Field)
+		}
 		if a.WriteOnly && !a.Required {
 			// Nothing reads a write-only value back, so an unconfigured one is
 			// still unknown here; state must hold a known value after apply.
@@ -1213,7 +1222,11 @@ func genHelpers(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg s
 	// regexes, URLs and free text stay exact.
 	fmt.Fprintf(b, "func (r *%s) reconcileRead(prior, read *%s) {\n", recv, model)
 	for _, a := range r.Attributes {
-		if a.Type == TypeString {
+		switch {
+		case a.DataSourceReads:
+			// Read for the data sources only: a refresh keeps the state value.
+			fmt.Fprintf(b, "\tread.%s = prior.%s\n", a.Field, a.Field)
+		case a.Type == TypeString:
 			fmt.Fprintf(b, "\tread.%s = reconcile.KeepStrFold(prior.%s, read.%s)\n", a.Field, a.Field, a.Field)
 		}
 	}

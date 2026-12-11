@@ -45,6 +45,7 @@ type vaultModel struct {
 	CopyOwner types.Bool   `tfsdk:"copy_owner"`
 	Quota     types.Int64  `tfsdk:"quota"`
 	Owners    types.Set    `tfsdk:"owners"`
+	Label     types.String `tfsdk:"label"`
 }
 
 func (r *vaultResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -65,6 +66,7 @@ func (r *vaultResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"copy_owner": schema.BoolAttribute{Optional: true, Computed: true, Description: "CopyOwner.", PlanModifiers: []planmodifier.Bool{boolplanmodifier.RequiresReplaceIf(replaceIfWriteOnlyRecordedBool, "Changing it forces replacement, unless state records no value (e.g. after import).", "Changing it forces replacement, unless state records no value (e.g. after import)."), boolplanmodifier.UseStateForUnknown()}},
 			"quota":      schema.Int64Attribute{Optional: true, Computed: true, Description: "Quota.", PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplaceIf(replaceIfWriteOnlyRecordedInt64, "Changing it forces replacement, unless state records no value (e.g. after import).", "Changing it forces replacement, unless state records no value (e.g. after import)."), int64planmodifier.UseStateForUnknown()}},
 			"owners":     schema.SetAttribute{ElementType: types.StringType, Optional: true, Computed: true, Description: "Owners.", PlanModifiers: []planmodifier.Set{setplanmodifier.RequiresReplaceIf(replaceIfWriteOnlyRecordedSet, "Changing it forces replacement, unless state records no value (e.g. after import).", "Changing it forces replacement, unless state records no value (e.g. after import)."), setplanmodifier.UseStateForUnknown()}},
+			"label":      schema.StringAttribute{Optional: true, Computed: true, Description: "Label.", PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIf(replaceIfWriteOnlyRecorded, "Changing it forces replacement, unless state records no value (e.g. after import).", "Changing it forces replacement, unless state records no value (e.g. after import)."), stringplanmodifier.UseStateForUnknown()}},
 		},
 	}
 }
@@ -115,6 +117,9 @@ func (r *vaultResource) Create(ctx context.Context, req resource.CreateRequest, 
 		if v := toStringSlice(ctx, plan.Owners, &resp.Diagnostics); len(v) > 0 {
 			p.Owners = v
 		}
+	}
+	if !config.Label.IsNull() {
+		p.Label = plan.Label.ValueString()
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -249,6 +254,7 @@ func readVault(ctx context.Context, obj map[string]any, m *vaultModel) {
 	m.Notes = types.StringValue(getString(obj, "Notes"))
 	m.Region = types.StringValue(getString(obj, "Region"))
 	m.Zone = types.StringValue(getString(obj, "Zone"))
+	m.Label = types.StringValue(getString(obj, "Label"))
 	_ = ctx
 }
 
@@ -273,6 +279,10 @@ func (r *vaultResource) reconcileState(cfg, read *vaultModel) {
 	if read.Owners.IsUnknown() {
 		read.Owners = types.SetNull(types.StringType)
 	}
+	read.Label = cfg.Label
+	if read.Label.IsUnknown() {
+		read.Label = types.StringNull()
+	}
 }
 
 func (r *vaultResource) reconcileRead(prior, read *vaultModel) {
@@ -281,4 +291,5 @@ func (r *vaultResource) reconcileRead(prior, read *vaultModel) {
 	read.Region = reconcile.KeepStrFold(prior.Region, read.Region)
 	read.Zone = reconcile.KeepStrFold(prior.Zone, read.Zone)
 	read.Secret = reconcile.KeepStrFold(prior.Secret, read.Secret)
+	read.Label = prior.Label
 }
