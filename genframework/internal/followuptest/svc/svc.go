@@ -40,9 +40,23 @@ type SetWidgetParams struct {
 
 type RemoveWidgetParams struct{ Identity string }
 
+// A policy is keyed by the name the caller chooses, and New-Policy returns no
+// object, as the cmdlets of some services do.
+type NewPolicyParams struct{ Identity string }
+
+type GetPolicyParams struct{ Identity string }
+
+type SetPolicyParams struct {
+	Identity string
+	Notes    string
+}
+
+type RemovePolicyParams struct{ Identity string }
+
 type Service struct {
-	mu      sync.Mutex
-	widgets map[string]map[string]any
+	mu       sync.Mutex
+	widgets  map[string]map[string]any
+	policies map[string]map[string]any
 	// SetErr, while set, fails every Set-Widget.
 	SetErr error
 	// NotManager: the caller does not manage the widgets, so Set-Widget fails
@@ -51,6 +65,8 @@ type Service struct {
 	// BypassErr, while set, fails every Set-Widget that carries -Bypass, as for
 	// a caller who may not use the switch.
 	BypassErr error
+	// GetErr, while set, fails every Get-Policy.
+	GetErr error
 	// Calls are the cmdlets received, in order.
 	Calls []string
 	// Sets are the Set-Widget calls received, the failed ones included.
@@ -137,6 +153,56 @@ func (s *Service) RemoveWidget(_ context.Context, p RemoveWidgetParams) (Result,
 	defer s.mu.Unlock()
 	s.Calls = append(s.Calls, "Remove-Widget")
 	delete(s.widgets, p.Identity)
+	return Result{}, nil
+}
+
+func (s *Service) NewPolicy(_ context.Context, p NewPolicyParams) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Calls = append(s.Calls, "New-Policy")
+	if s.policies == nil {
+		s.policies = map[string]map[string]any{}
+	}
+	s.policies[p.Identity] = map[string]any{"Identity": "Tag:" + p.Identity, "Guid": "guid-" + p.Identity, "Notes": ""}
+	return Result{}, nil
+}
+
+func (s *Service) GetPolicy(_ context.Context, p GetPolicyParams) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Calls = append(s.Calls, "Get-Policy")
+	if s.GetErr != nil {
+		return Result{}, s.GetErr
+	}
+	pol := s.policies[p.Identity]
+	if pol == nil {
+		return Result{}, nil
+	}
+	out := map[string]any{}
+	for k, v := range pol {
+		out[k] = v
+	}
+	return Result{Value: []map[string]any{out}}, nil
+}
+
+func (s *Service) SetPolicy(_ context.Context, p SetPolicyParams) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Calls = append(s.Calls, "Set-Policy")
+	if s.SetErr != nil {
+		return Result{}, s.SetErr
+	}
+	if pol := s.policies[p.Identity]; pol != nil && p.Notes != "" {
+		pol["Notes"] = p.Notes
+	}
+	return Result{}, nil
+}
+
+func (s *Service) RemovePolicy(_ context.Context, p RemovePolicyParams) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Calls = append(s.Calls, "Remove-Policy")
+	delete(s.policies, p.Identity)
 	return Result{}, nil
 }
 

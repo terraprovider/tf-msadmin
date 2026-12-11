@@ -285,6 +285,22 @@ func genCreate(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg st
 		// read fails the create, as it does without a follow-up.
 		fmt.Fprintf(b, "\tvar rd diag.Diagnostics\n")
 		fmt.Fprintf(b, "\tif !r.refresh(ctx, ident, &plan, &rd, reflected) {\n")
+		if r.IdentityIsName {
+			// New-* of a name-keyed resource may return no object, so nothing
+			// stands in for a read that failed. A Set-* that went through for
+			// the planned identity says the object exists, though: an error here
+			// would return without a state and leave it behind. An empty object
+			// stands in, which leaves the identity (read never overwrites it
+			// here) and, after reconcileState, the configured values. Other
+			// resources take the identity from the create response, so they
+			// never follow up without one.
+			fmt.Fprintf(b, "\t\tif obj == nil && reflected != nil {\n")
+			fmt.Fprintf(b, "\t\t\tdetail := %q\n",
+				"The object was created and "+r.cmdlet("Set")+" applied its settings, but "+r.cmdlet("New")+" returned no object and it could not be read back. The state records the identity and the configured values; the next plan reads the real ones.")
+			fmt.Fprintf(b, "\t\t\tfor _, d := range rd.Errors() {\n\t\t\t\tdetail += \" Error: \" + d.Summary() + \": \" + d.Detail()\n\t\t\t}\n")
+			fmt.Fprintf(b, "\t\t\tresp.Diagnostics.AddWarning(%q, detail)\n", r.cmdlet("Get")+" after "+r.cmdlet("Set")+" failed")
+			fmt.Fprintf(b, "\t\t\tobj, rd = map[string]any{}, nil\n\t\t}\n")
+		}
 		fmt.Fprintf(b, "\t\tif rd.HasError() && (!followedUp || obj == nil) {\n\t\t\tresp.Diagnostics.Append(rd...)\n\t\t\treturn\n\t\t}\n")
 		b.WriteString(noObject)
 		fmt.Fprintf(b, "\t\tfor _, d := range rd.Errors() {\n\t\t\tresp.Diagnostics.AddWarning(%q, %q+d.Summary()+\": \"+d.Detail())\n\t\t}\n",

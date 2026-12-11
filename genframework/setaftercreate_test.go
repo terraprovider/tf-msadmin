@@ -104,6 +104,18 @@ func TestSetAfterCreateIdentityIsName(t *testing.T) {
 	if strings.Contains(create, `case ident == "":`) {
 		t.Error("a planned identity needs no check for an empty one")
 	}
+	// New-* may return no object for such a resource. When the Set-* went
+	// through and the read-back fails, an empty object stands in before the
+	// checks that would end the create without a state.
+	standIn, fails := strings.Index(create, "if obj == nil && reflected != nil {"), strings.Index(create, "if rd.HasError() && (!followedUp || obj == nil) {")
+	if standIn < 0 || fails < standIn || !strings.Contains(create, "obj, rd = map[string]any{}, nil") {
+		t.Errorf("a name-keyed create must keep an object New-* did not return:\n%s", create)
+	}
+	// A resource keyed by the create response never follows up without it.
+	cfg, r = mailboxFixture()
+	if strings.Contains(methodBody(t, genOne(t, cfg, r), "Create"), "map[string]any{}, nil") {
+		t.Error("only a name-keyed resource needs the stand-in")
+	}
 }
 
 // TestSetAfterCreateCarriesUpdateSwitches checks that the follow-up Set-* is
@@ -357,9 +369,15 @@ func TestSkipSetAfterCreate(t *testing.T) {
 	// Update still writes it.
 	wantAll(t, methodBody(t, genOne(t, cfg, r), "Update"), "sp.MailTip = plan.MailTip.ValueString()")
 
-	for i := range r.Attributes {
-		r.Attributes[i].SkipSetAfterCreate = r.Attributes[i].InUpdate && !r.Attributes[i].InCreate
+	// The write-only attribute cannot be kept out (see below), so it is dropped.
+	var readable []Attribute
+	for _, a := range r.Attributes {
+		if !a.WriteOnly {
+			a.SkipSetAfterCreate = a.InUpdate && !a.InCreate
+			readable = append(readable, a)
+		}
 	}
+	r.Attributes = readable
 	if src := genOne(t, cfg, r); strings.Contains(src, "followUp") || strings.Contains(src, "followedUp") {
 		t.Error("no follow-up expected when every Set-only attribute is kept out of it")
 	}
@@ -371,6 +389,15 @@ func TestSkipSetAfterCreate(t *testing.T) {
 		if _, err := Generate(cfg, []Resource{r}); err == nil || !strings.Contains(err.Error(), "SkipSetAfterCreate requires an attribute only Set-* accepts") {
 			t.Errorf("%s: want the SkipSetAfterCreate validation error, got %v", name, err)
 		}
+	}
+
+	// Nor on a write-only attribute: Create would record the configured value
+	// without sending it, and no read shows the difference, so no plan would
+	// send it.
+	_, r = mailboxFixture()
+	r.Attributes[7].SkipSetAfterCreate = true // secret
+	if _, err := Generate(cfg, []Resource{r}); err == nil || !strings.Contains(err.Error(), "attribute secret: SkipSetAfterCreate cannot be combined with WriteOnly") {
+		t.Errorf("write-only: want the SkipSetAfterCreate validation error, got %v", err)
 	}
 }
 
@@ -448,6 +475,46 @@ func widgetFixture() (Config, Resource) {
 		Delete: Op{Method: "RemoveWidget", Params: "RemoveWidgetParams", IdentityField: "Identity"},
 	}
 	return cfg, r
+}
+
+const policyGolden = "internal/followuptest/provider/policy_resource.go"
+
+// policyFixture is the name-keyed resource of the follow-up fixture package:
+// the operator chooses the identity, and New-Policy returns no object.
+func policyFixture() (Config, Resource) {
+	cfg, _ := widgetFixture()
+	r := Resource{
+		Noun: "Policy", TFName: "policy", Description: "A policy.",
+		SparseWrite: true, SetAfterCreate: true, IdentityIsName: true,
+		Attributes: []Attribute{
+			{TFName: "notes", Field: "Notes", APIName: "Notes", Type: TypeString, Computed: true, Description: "Notes.", InUpdate: true},
+		},
+		Create: Op{Method: "NewPolicy", Params: "NewPolicyParams"},
+		Read:   Op{Method: "GetPolicy", Params: "GetPolicyParams", IdentityField: "Identity"},
+		Update: Op{Method: "SetPolicy", Params: "SetPolicyParams", IdentityField: "Identity"},
+		Delete: Op{Method: "RemovePolicy", Params: "RemovePolicyParams", IdentityField: "Identity"},
+	}
+	return cfg, r
+}
+
+// TestSetAfterCreateIdentityIsNameGolden pins the generated name-keyed resource
+// with a follow-up Set-* to the fixture package, like TestSetAfterCreateGolden.
+// Regenerate with -update.
+func TestSetAfterCreateIdentityIsNameGolden(t *testing.T) {
+	cfg, r := policyFixture()
+	res := generateResource(t, cfg, r, "policy_resource.go")
+	if *update {
+		if err := os.WriteFile(policyGolden, []byte(res), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	golden, err := os.ReadFile(policyGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(golden) != res {
+		t.Errorf("%s is stale; run go test ./genframework -run TestSetAfterCreateIdentityIsNameGolden -update", policyGolden)
+	}
 }
 
 // TestSetAfterCreateGolden pins a generated resource with a follow-up Set-* to
