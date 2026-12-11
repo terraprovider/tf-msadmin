@@ -38,9 +38,12 @@ const replaceIfRecordedDoc = `// %s forces replacement for a changed write-only
 // records. Then a configured non-zero value replaces the object as a changed
 // one does. Without the key (an imported object, or one created before the key
 // existed, whose state may hold a value read back before the attribute was
-// write-only) setting it only records it, and the plan warns about that. An
-// unconfigured value is unknown here whenever anything else changes, and it
-// keeps its state value, so it never replaces.
+// write-only) setting it only records it, and the plan warns about that. A
+// configured value that is still unknown counts as non-zero on a marked
+// object, since the plan must decide now; on an unmarked one it is recorded
+// without a warning, since it may turn out zero. An unconfigured value is
+// unknown here whenever anything else changes, and it keeps its state value,
+// so it never replaces.
 `
 
 // replaceIfRecordedWarning is the warning a replaceIfWriteOnlyRecorded* helper
@@ -72,9 +75,12 @@ func replaceIfRecordedHelper(t AttrType, pkgImport, what, reqType, nonZero strin
 			fmt.Sprintf("func %s(ctx context.Context, req planmodifier.%s, resp *%s.RequiresReplaceIfFuncResponse) {\n", name, reqType, pkg) +
 			"\tif req.ConfigValue.IsNull() {\n\t\treturn\n\t}\n" +
 			fmt.Sprintf("\tif %s {\n\t\tresp.RequiresReplace = true\n\t\treturn\n\t}\n", fmt.Sprintf(nonZero, "req.StateValue")) +
-			fmt.Sprintf("\tif !(%s) {\n\t\treturn\n\t}\n", fmt.Sprintf(nonZero, "req.PlanValue")) +
+			// A configured value that is still unknown may turn out non-zero;
+			// the plan has to say now whether the object is replaced.
+			"\tunknown := req.PlanValue.IsUnknown()\n" +
+			fmt.Sprintf("\tif !unknown && !(%s) {\n\t\treturn\n\t}\n", fmt.Sprintf(nonZero, "req.PlanValue")) +
 			fmt.Sprintf("\tif req.Private != nil {\n\t\tif created, _ := req.Private.GetKey(ctx, %q); len(created) > 0 {\n\t\t\tresp.RequiresReplace = true\n\t\t\treturn\n\t\t}\n\t}\n", writeOnlyCreatedKey) +
-			fmt.Sprintf("\tresp.Diagnostics.AddAttributeWarning(req.Path, %q+req.Path.String(), %q)\n}\n",
+			fmt.Sprintf("\tif !unknown {\n\t\tresp.Diagnostics.AddAttributeWarning(req.Path, %q+req.Path.String(), %q)\n\t}\n}\n",
 				replaceIfRecordedSummary, replaceIfRecordedDetail),
 	}
 }

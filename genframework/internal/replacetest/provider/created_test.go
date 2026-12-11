@@ -94,3 +94,41 @@ func TestImportLeavesNoMark(t *testing.T) {
 	wantReplace(t, p)
 	wantList(t, "warnings", p.warnings, onlyRecorded("copy_owner")...)
 }
+
+// unknowns are configured values of the write-only create-time attributes
+// that are not known yet (e.g. another resource's output), by attribute.
+func unknowns() map[string]tftypes.Value {
+	return map[string]tftypes.Value{
+		"secret":     tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+		"copy_owner": tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue),
+		"quota":      tftypes.NewValue(tftypes.Number, tftypes.UnknownValue),
+		"owners":     tftypes.NewValue(tftypes.Set{ElementType: tftypes.String}, tftypes.UnknownValue),
+		"label":      tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+	}
+}
+
+// On a created object an unknown value may turn out non-zero, and the plan
+// must say now whether the object is replaced: it is, for every type.
+func TestUnknownValueReplacesACreatedObject(t *testing.T) {
+	srv := server(t, &api.Service{})
+	state, private := create(t, srv, vals{"name": str("v1")})
+	for name, v := range unknowns() {
+		t.Run(name, func(t *testing.T) {
+			p := planPrivate(t, srv, stateVals(state), private, vals{"name": str("v1"), name: v})
+			wantReplace(t, p, `AttributeName("`+name+`")`)
+			wantList(t, "warnings", p.warnings)
+		})
+	}
+}
+
+// Without the mark an unknown value is only recorded, as a known one is, but
+// without the warning: it may turn out zero.
+func TestUnknownValueAfterImportIsOnlyRecorded(t *testing.T) {
+	for name, v := range unknowns() {
+		t.Run(name, func(t *testing.T) {
+			p := planOnly(t, imported(), vals{"name": str("v1"), "notes": str("n"), name: v})
+			wantReplace(t, p)
+			wantList(t, "warnings", p.warnings)
+		})
+	}
+}

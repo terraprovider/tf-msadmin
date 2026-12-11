@@ -88,9 +88,9 @@ func TestWriteOnlyReplaceHelperPerType(t *testing.T) {
 			t.Errorf("resource missing %q", want)
 		}
 	}
-	recorded := "\tif req.ConfigValue.IsNull() {\n\t\treturn\n\t}\n\tif %s {\n\t\tresp.RequiresReplace = true\n\t\treturn\n\t}\n\tif !(%s) {\n\t\treturn\n\t}\n" +
+	recorded := "\tif req.ConfigValue.IsNull() {\n\t\treturn\n\t}\n\tif %s {\n\t\tresp.RequiresReplace = true\n\t\treturn\n\t}\n\tunknown := req.PlanValue.IsUnknown()\n\tif !unknown && !(%s) {\n\t\treturn\n\t}\n" +
 		"\tif req.Private != nil {\n\t\tif created, _ := req.Private.GetKey(ctx, \"write_only_created\"); len(created) > 0 {\n\t\t\tresp.RequiresReplace = true\n\t\t\treturn\n\t\t}\n\t}\n" +
-		"\tresp.Diagnostics.AddAttributeWarning(req.Path, \"Create-time value only recorded in an in-place update: \"+req.Path.String(), "
+		"\tif !unknown {\n\t\tresp.Diagnostics.AddAttributeWarning(req.Path, \"Create-time value only recorded in an in-place update: \"+req.Path.String(), "
 	wantAll(t, reg,
 		fmt.Sprintf(recorded, `req.StateValue.ValueString() != ""`, `req.PlanValue.ValueString() != ""`),
 		fmt.Sprintf(recorded, "req.StateValue.ValueBool()", "req.PlanValue.ValueBool()"),
