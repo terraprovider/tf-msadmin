@@ -46,7 +46,7 @@ func replaceIfWriteOnlyRecorded(_ context.Context, req planmodifier.StringReques
 		return
 	}
 	if req.PlanValue.ValueString() != "" {
-		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting, for example after an import. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
+		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting: the object was imported, or created without it. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
 	}
 }
 
@@ -67,7 +67,7 @@ func replaceIfWriteOnlyRecordedBool(_ context.Context, req planmodifier.BoolRequ
 		return
 	}
 	if req.PlanValue.ValueBool() {
-		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting, for example after an import. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
+		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting: the object was imported, or created without it. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
 	}
 }
 
@@ -88,7 +88,7 @@ func replaceIfWriteOnlyRecordedInt64(_ context.Context, req planmodifier.Int64Re
 		return
 	}
 	if req.PlanValue.ValueInt64() != 0 {
-		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting, for example after an import. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
+		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting: the object was imported, or created without it. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
 	}
 }
 
@@ -109,6 +109,6 @@ func replaceIfWriteOnlyRecordedSet(_ context.Context, req planmodifier.SetReques
 		return
 	}
 	if len(req.PlanValue.Elements()) > 0 {
-		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting, for example after an import. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
+		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting: the object was imported, or created without it. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
 	}
 }

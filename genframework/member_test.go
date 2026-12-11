@@ -217,3 +217,16 @@ func TestMembersAreKnownWhenTheCreateResponseStandsIn(t *testing.T) {
 	create := methodBody(t, generateResource(t, cfg, r, "distribution_group_resource.go"), "Create")
 	wantAll(t, create, "\t\treadDistributionGroup(ctx, obj, &plan)\n\t\tif plan.Members.IsUnknown() {\n\t\t\tplan.Members = stringSetValue(ctx, nil)\n\t\t}\n\t}\n")
 }
+
+// TestPluralMembersAreNull checks that the plural data source, which does not
+// read each object's members, reports them as null rather than as an empty
+// set, which would read as "no members".
+func TestPluralMembersAreNull(t *testing.T) {
+	cfg, r := teamFixture()
+	r.Plural = true
+	plural := generateResource(t, cfg, r, "teams_data_source.go")
+	wantAll(t, plural, "\t\te.Members = types.SetNull(types.StringType)\n")
+	if strings.Contains(plural, "stringSetValue(") {
+		t.Error("the plural data source still fills members through stringSetValue")
+	}
+}

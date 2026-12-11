@@ -241,7 +241,10 @@ func genPluralDataSource(cfg Config, r Resource) ([]byte, error) {
 		}
 	}
 	if r.Members != nil {
-		fmt.Fprintf(&b, "\t\te.%s = stringSetValue(ctx, nil)\n", r.Members.Field)
+		// The list does not read each object's members (one more call per
+		// object), so they are unknown to it: null, not an empty set, which
+		// would read as "no members". stringSetValue may map nil to an empty set.
+		fmt.Fprintf(&b, "\t\te.%s = types.SetNull(types.StringType)\n", r.Members.Field)
 	}
 	fmt.Fprintf(&b, "\t\tdata.Items = append(data.Items, e)\n")
 	fmt.Fprintf(&b, "\t}\n")
