@@ -116,7 +116,11 @@ func (r *policyResource) Create(ctx context.Context, req resource.CreateRequest,
 		}
 	}
 	var rd diag.Diagnostics
-	if !r.refresh(ctx, ident, &plan, &rd, reflected) {
+	reads := resourcex.ReflectedReads
+	if !cfg.Notes.IsUnknown() && !cfg.Notes.IsNull() && cfg.Notes.ValueString() != "" && reads < 3 {
+		reads = 3
+	}
+	if !r.refreshN(ctx, ident, &plan, &rd, reflected, reads) {
 		if obj == nil && reflected != nil {
 			detail := "The object was created and Set-Policy applied its settings, but New-Policy returned no object and it could not be read back. The state records the identity and the configured values; the next plan reads the real ones."
 			for _, d := range rd.Errors() {
@@ -196,7 +200,11 @@ func (r *policyResource) Update(ctx context.Context, req resource.UpdateRequest,
 	reflected := reconcile.ReflectsFields(map[string]types.String{
 		"Notes": cfg.Notes,
 	}, getString)
-	r.refresh(ctx, id, &plan, &resp.Diagnostics, reflected)
+	reads := resourcex.ReflectedReads
+	if !cfg.Notes.IsUnknown() && !cfg.Notes.IsNull() && !cfg.Notes.Equal(state.Notes) && reads < 3 {
+		reads = 3
+	}
+	r.refreshN(ctx, id, &plan, &resp.Diagnostics, reflected, reads)
 	if !cfg.ID.IsUnknown() && !cfg.ID.IsNull() {
 		plan.ID = cfg.ID
 	}
@@ -247,6 +255,10 @@ func (r *policyResource) identityOf(m policyModel) string {
 }
 
 func (r *policyResource) refresh(ctx context.Context, identity string, m *policyModel, diags *diag.Diagnostics, reflected func(map[string]any) bool) bool {
+	return r.refreshN(ctx, identity, m, diags, reflected, resourcex.ReflectedReads)
+}
+
+func (r *policyResource) refreshN(ctx context.Context, identity string, m *policyModel, diags *diag.Diagnostics, reflected func(map[string]any) bool, reads int) bool {
 	get := func(ctx context.Context) (map[string]any, bool, error) {
 		res, gerr := r.client.Pol.GetPolicy(ctx, pol.GetPolicyParams{Identity: identity})
 		if gerr != nil {
@@ -258,7 +270,7 @@ func (r *policyResource) refresh(ctx context.Context, identity string, m *policy
 		o := firstObject(res.Value)
 		return o, o != nil, nil
 	}
-	obj, present, err := resourcex.LoadUntil(ctx, consistency.Config{}, get, reflected)
+	obj, present, err := resourcex.LoadUntilN(ctx, consistency.Config{}, get, reflected, reads)
 	if err != nil {
 		diags.AddError("Get-Policy failed", err.Error())
 		return false

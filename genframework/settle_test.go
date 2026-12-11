@@ -53,3 +53,50 @@ func TestSettleReadsValidation(t *testing.T) {
 		}
 	}
 }
+
+// TestSettleReadsRaisesCreateFollowUpReads verifies that Create's read-back
+// after the follow-up Set-* needs the raised count too when the follow-up
+// carried the attribute: it is the same write as in Update, right after New-*.
+func TestSettleReadsRaisesCreateFollowUpReads(t *testing.T) {
+	cfg, r := mailboxFixture()
+	r.Attributes[3].SettleReads = 4 // mail_tip, which only Set-Mailbox takes
+	create := methodBody(t, genOne(t, cfg, r), "Create")
+	wantAll(t, create,
+		"\treads := resourcex.ReflectedReads\n\tif !cfg.MailTip.IsUnknown() && !cfg.MailTip.IsNull() && cfg.MailTip.ValueString() != \"\" && reads < 4 {\n\t\treads = 4\n\t}\n",
+		"\tif !r.refreshN(ctx, ident, &plan, &rd, reflected, reads) {\n",
+	)
+	if strings.Contains(create, "r.refresh(ctx, ident, &plan, &rd, reflected)") {
+		t.Error("the read-back after the follow-up must use the raised count")
+	}
+	// The count belongs to the read-back; it is set after the follow-up block.
+	if block, reads := strings.Index(create, "followedUp = true"), strings.Index(create, "reads := resourcex.ReflectedReads"); block < 0 || reads < block {
+		t.Errorf("the read count must follow the follow-up:\n%s", create)
+	}
+}
+
+// TestSettleReadsLeavesOtherCreatesAlone verifies that Create keeps the plain
+// read-back when the follow-up cannot carry the attribute: New-* takes it too,
+// it is kept out of the follow-up, or the resource has no follow-up.
+func TestSettleReadsLeavesOtherCreatesAlone(t *testing.T) {
+	for name, mod := range map[string]func(*Resource){
+		"New-* takes it too": func(r *Resource) { r.Attributes[1].SettleReads = 4 }, // display_name
+		"kept out of the follow-up": func(r *Resource) {
+			r.Attributes[3].SettleReads = 4
+			r.Attributes[3].SkipSetAfterCreate = true
+		},
+		"no follow-up": func(r *Resource) {
+			r.Attributes[3].SettleReads = 4
+			r.SetAfterCreate = false
+		},
+	} {
+		cfg, r := mailboxFixture()
+		mod(&r)
+		src := genOne(t, cfg, r)
+		create := methodBody(t, src, "Create")
+		if strings.Contains(create, "refreshN") || strings.Contains(create, "reads :=") {
+			t.Errorf("%s: Create must keep the plain read-back:\n%s", name, create)
+		}
+		// Update still raises the count for it.
+		wantAll(t, methodBody(t, src, "Update"), "\tr.refreshN(ctx, id, &plan, &resp.Diagnostics, reflected, reads)\n")
+	}
+}
