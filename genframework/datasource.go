@@ -234,8 +234,9 @@ func genPluralDataSource(cfg Config, r Resource) ([]byte, error) {
 	// read<Noun> leaves a write-only value it never reads as it finds it. In a
 	// list element that is the Go zero value, which for a set has no element
 	// type, and the framework rejects it ("MISSING TYPE"). Make it a typed null.
+	// A RawJSON model has no attribute fields (Attributes are ignored).
 	for _, a := range r.Attributes {
-		if a.WriteOnly && !a.DataSourceReads {
+		if a.WriteOnly && !a.DataSourceReads && !r.RawJSON {
 			fmt.Fprintf(&b, "\t\te.%s = %s\n", a.Field, a.nullValue())
 		}
 	}
