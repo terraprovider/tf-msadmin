@@ -14,15 +14,15 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
 	"github.com/terraprovider/tf-msadmin/genframework/internal/followuptest/clients"
-	"github.com/terraprovider/tf-msadmin/genframework/internal/followuptest/svc"
+	"github.com/terraprovider/tf-msadmin/genframework/internal/followuptest/pol"
 )
 
 // createPolicy runs Create of the name-keyed resource for identity "p1" with
 // the given notes ("" leaves them unconfigured). New-Policy returns no object.
-func createPolicy(t *testing.T, ctx context.Context, s *svc.Service, notes string) *resource.CreateResponse {
+func createPolicy(t *testing.T, ctx context.Context, s *pol.Service, notes string) *resource.CreateResponse {
 	t.Helper()
 	r := &policyResource{}
-	r.Configure(ctx, resource.ConfigureRequest{ProviderData: &clients.Client{Svc: s}}, &resource.ConfigureResponse{})
+	r.Configure(ctx, resource.ConfigureRequest{ProviderData: &clients.Client{Pol: s}}, &resource.ConfigureResponse{})
 	var sr resource.SchemaResponse
 	r.Schema(ctx, resource.SchemaRequest{}, &sr)
 	typ := sr.Schema.Type().TerraformType(ctx).(tftypes.Object)
@@ -63,7 +63,7 @@ func createPolicy(t *testing.T, ctx context.Context, s *svc.Service, notes strin
 // values.
 func TestContextEndingDuringTheWaitKeepsAnObjectNewDidNotReturn(t *testing.T) {
 	t.Parallel()
-	s := &svc.Service{}
+	s := &pol.Service{}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	created := createPolicy(t, ctx, s, "kept")
@@ -86,6 +86,12 @@ func TestContextEndingDuringTheWaitKeepsAnObjectNewDidNotReturn(t *testing.T) {
 	if m.Identity.ValueString() != "p1" || m.Notes.ValueString() != "kept" || m.ID.IsUnknown() {
 		t.Errorf("state: identity=%v notes=%v id=%v, want the identity and the configured value", m.Identity, m.Notes, m.ID)
 	}
+	// Terraform rejects a state that holds an unknown value, and an error next
+	// to the state of a create taints the object. The members were not
+	// configured and nothing read them, so they must not stay unknown.
+	if !created.State.Raw.IsFullyKnown() {
+		t.Errorf("the saved state holds an unknown value: members=%v", m.Members)
+	}
 }
 
 // Without a Set-Policy that went through, nothing but New-Policy says the
@@ -94,7 +100,7 @@ func TestContextEndingDuringTheWaitKeepsAnObjectNewDidNotReturn(t *testing.T) {
 func TestNoObjectAndNoFollowUpStillFails(t *testing.T) {
 	t.Parallel()
 	unreadable := errors.New("the service is busy")
-	for name, s := range map[string]*svc.Service{
+	for name, s := range map[string]*pol.Service{
 		"nothing to send":  {GetErr: unreadable},
 		"Set-Policy fails": {GetErr: unreadable, SetErr: errors.New("denied")},
 	} {

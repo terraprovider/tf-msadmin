@@ -10,12 +10,13 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/terraprovider/go-msadmin/consistency"
 	"github.com/terraprovider/tf-msadmin/genframework/internal/followuptest/clients"
-	"github.com/terraprovider/tf-msadmin/genframework/internal/followuptest/svc"
+	"github.com/terraprovider/tf-msadmin/genframework/internal/followuptest/pol"
 	"github.com/terraprovider/tf-msadmin/reconcile"
 	"github.com/terraprovider/tf-msadmin/resourcex"
 )
@@ -35,6 +36,7 @@ type policyModel struct {
 	ID       types.String `tfsdk:"id"`
 	Identity types.String `tfsdk:"identity"`
 	Notes    types.String `tfsdk:"notes"`
+	Members  types.Set    `tfsdk:"members"`
 }
 
 func (r *policyResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -48,6 +50,7 @@ func (r *policyResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			"id":       schema.StringAttribute{Computed: true, Description: "Object identifier (GUID).", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"identity": schema.StringAttribute{Required: true, Description: "Name (Identity) of the object; also the create key. Changing it forces replacement.", PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
 			"notes":    schema.StringAttribute{Optional: true, Computed: true, Description: "Notes.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"members":  schema.SetAttribute{ElementType: types.StringType, Optional: true, Computed: true, Description: "Members.", PlanModifiers: []planmodifier.Set{setplanmodifier.UseStateForUnknown()}},
 		},
 	}
 }
@@ -72,12 +75,12 @@ func (r *policyResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	p := svc.NewPolicyParams{}
+	p := pol.NewPolicyParams{}
 	p.Identity = plan.Identity.ValueString()
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	res, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Svc.NewPolicy, p, isNotFound)
+	res, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Pol.NewPolicy, p, isNotFound)
 	if err != nil {
 		resp.Diagnostics.AddError("New-Policy failed", err.Error())
 		return
@@ -90,7 +93,7 @@ func (r *policyResource) Create(ctx context.Context, req resource.CreateRequest,
 	var reflected func(map[string]any) bool
 	followedUp := false
 	{
-		sp := svc.SetPolicyParams{}
+		sp := pol.SetPolicyParams{}
 		sp.Identity = ident
 		followUp := false
 		sent := map[string]types.String{} // the strings sent, by read-back field
@@ -105,7 +108,7 @@ func (r *policyResource) Create(ctx context.Context, req resource.CreateRequest,
 		case !followUp:
 		default:
 			followedUp = true
-			if _, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Svc.SetPolicy, sp, isNotFound); err != nil {
+			if _, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Pol.SetPolicy, sp, isNotFound); err != nil {
 				resp.Diagnostics.AddWarning("Set-Policy after New-Policy failed", "The object was created, but its settings that only Set-Policy accepts were not applied. The state records the configured values; the next plan reads the real ones and shows the missing settings as an in-place update. Error: "+err.Error())
 			} else {
 				reflected = reconcile.ReflectsFields(sent, getString)
@@ -134,6 +137,19 @@ func (r *policyResource) Create(ctx context.Context, req resource.CreateRequest,
 			resp.Diagnostics.AddWarning("Get-Policy after Set-Policy failed", "The object was created, but it could not be read back after Set-Policy. The state records what New-Policy returned and the configured values; the next plan reads the real ones. Error: "+d.Summary()+": "+d.Detail())
 		}
 		readPolicy(ctx, obj, &plan)
+		if plan.Members.IsUnknown() {
+			plan.Members = stringSetValue(ctx, nil)
+		}
+	}
+	if mem := toStringSlice(ctx, cfg.Members, &resp.Diagnostics); len(mem) > 0 {
+		if merr := resourcex.RetryWrite(ctx, consistency.Config{}, func(ctx context.Context) error {
+			_, e := r.client.Pol.UpdatePolicyMember(ctx, pol.UpdatePolicyMemberParams{Identity: ident, Members: mem})
+			return e
+		}, isNotFound); merr != nil {
+			resp.Diagnostics.AddError("Update-PolicyMember failed", merr.Error())
+			return
+		}
+		readPolicyMembers(ctx, r.client.Pol, ident, &plan)
 	}
 	r.reconcileState(&cfg, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -164,7 +180,7 @@ func (r *policyResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 	id := r.identityOf(state)
-	sp := svc.SetPolicyParams{}
+	sp := pol.SetPolicyParams{}
 	sp.Identity = id
 	if !plan.Notes.Equal(state.Notes) {
 		sp.Notes = plan.Notes.ValueString()
@@ -172,7 +188,7 @@ func (r *policyResource) Update(ctx context.Context, req resource.UpdateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Svc.SetPolicy, sp, isNotFound); err != nil {
+	if _, err := resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.Pol.SetPolicy, sp, isNotFound); err != nil {
 		resp.Diagnostics.AddError("Set-Policy failed", err.Error())
 		return
 	}
@@ -184,6 +200,20 @@ func (r *policyResource) Update(ctx context.Context, req resource.UpdateRequest,
 	if !cfg.ID.IsUnknown() && !cfg.ID.IsNull() {
 		plan.ID = cfg.ID
 	}
+	if !cfg.Members.IsUnknown() && !cfg.Members.Equal(state.Members) {
+		mem := toStringSlice(ctx, cfg.Members, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if merr := resourcex.RetryWrite(ctx, consistency.Config{}, func(ctx context.Context) error {
+			_, e := r.client.Pol.UpdatePolicyMember(ctx, pol.UpdatePolicyMemberParams{Identity: id, Members: mem})
+			return e
+		}, isNotFound); merr != nil {
+			resp.Diagnostics.AddError("Update-PolicyMember failed", merr.Error())
+			return
+		}
+		readPolicyMembers(ctx, r.client.Pol, id, &plan)
+	}
 	r.reconcileState(&cfg, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -194,7 +224,7 @@ func (r *policyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, err := r.client.Svc.RemovePolicy(ctx, svc.RemovePolicyParams{Identity: r.identityOf(state)}); err != nil {
+	if _, err := r.client.Pol.RemovePolicy(ctx, pol.RemovePolicyParams{Identity: r.identityOf(state)}); err != nil {
 		if !isNotFound(err) {
 			resp.Diagnostics.AddError("Remove-Policy failed", err.Error())
 		}
@@ -218,7 +248,7 @@ func (r *policyResource) identityOf(m policyModel) string {
 
 func (r *policyResource) refresh(ctx context.Context, identity string, m *policyModel, diags *diag.Diagnostics, reflected func(map[string]any) bool) bool {
 	get := func(ctx context.Context) (map[string]any, bool, error) {
-		res, gerr := r.client.Svc.GetPolicy(ctx, svc.GetPolicyParams{Identity: identity})
+		res, gerr := r.client.Pol.GetPolicy(ctx, pol.GetPolicyParams{Identity: identity})
 		if gerr != nil {
 			if isNotFound(gerr) {
 				return nil, false, nil
@@ -237,6 +267,7 @@ func (r *policyResource) refresh(ctx context.Context, identity string, m *policy
 		return false
 	}
 	readPolicy(ctx, obj, m)
+	readPolicyMembers(ctx, r.client.Pol, identity, m)
 	return true
 }
 
@@ -248,8 +279,33 @@ func readPolicy(ctx context.Context, obj map[string]any, m *policyModel) {
 
 func (r *policyResource) reconcileState(cfg, read *policyModel) {
 	read.Notes = reconcile.KeepStr(cfg.Notes, read.Notes)
+	read.Members = reconcile.KeepSet(cfg.Members, read.Members)
 }
 
 func (r *policyResource) reconcileRead(prior, read *policyModel) {
 	read.Notes = reconcile.KeepStrFold(prior.Notes, read.Notes)
+}
+
+func readPolicyMembers(ctx context.Context, svc *pol.Service, identity string, m *policyModel) {
+	vals, present, err := resourcex.LoadUntil(ctx, consistency.Config{}, func(ctx context.Context) ([]map[string]any, bool, error) {
+		res, gerr := svc.GetPolicyMember(ctx, pol.GetPolicyMemberParams{Identity: identity})
+		if gerr != nil {
+			if isNotFound(gerr) {
+				return nil, false, nil
+			}
+			return nil, false, gerr
+		}
+		return res.Value, true, nil
+	}, nil)
+	if err != nil || !present {
+		if m.Members.IsNull() || m.Members.IsUnknown() {
+			m.Members = stringSetValue(ctx, nil)
+		}
+		return
+	}
+	var members []string
+	for _, mm := range vals {
+		members = append(members, firstNonEmptyStr(getString(mm, "Name")))
+	}
+	m.Members = stringSetValue(ctx, members)
 }

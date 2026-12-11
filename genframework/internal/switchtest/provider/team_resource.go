@@ -112,6 +112,9 @@ func (r *teamResource) Create(ctx context.Context, req resource.CreateRequest, r
 			return
 		}
 		readTeam(ctx, obj, &plan)
+		if plan.Members.IsUnknown() {
+			plan.Members = stringSetValue(ctx, nil)
+		}
 	}
 	r.reconcileState(&cfg, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)

@@ -311,7 +311,15 @@ func genCreate(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg st
 		fmt.Fprintf(b, "\t\tif resp.Diagnostics.HasError() {\n\t\t\treturn\n\t\t}\n")
 		b.WriteString(noObject)
 	}
-	fmt.Fprintf(b, "\t\tread%s(ctx, obj, &plan)\n\t}\n", r.Noun)
+	fmt.Fprintf(b, "\t\tread%s(ctx, obj, &plan)\n", r.Noun)
+	if mc := r.Members; mc != nil {
+		// The stand-in object carries no members, and unconfigured ones are
+		// still unknown here. Terraform rejects a state with an unknown value,
+		// and that error would taint the new object. They become what a member
+		// read that fails leaves; the next plan reads the real ones.
+		fmt.Fprintf(b, "\t\tif plan.%s.IsUnknown() {\n\t\t\tplan.%s = stringSetValue(ctx, nil)\n\t\t}\n", mc.Field, mc.Field)
+	}
+	fmt.Fprintf(b, "\t}\n")
 	// Members that went in with New need no second call. The refresh above has
 	// read them back; where the object could not be read back and the create
 	// response stands in for it, plan still holds the planned members.

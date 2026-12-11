@@ -480,9 +480,11 @@ func widgetFixture() (Config, Resource) {
 const policyGolden = "internal/followuptest/provider/policy_resource.go"
 
 // policyFixture is the name-keyed resource of the follow-up fixture package:
-// the operator chooses the identity, and New-Policy returns no object.
+// the operator chooses the identity, and New-Policy returns no object. It has
+// a members collection, which only the read-back fills.
 func policyFixture() (Config, Resource) {
-	cfg, _ := widgetFixture()
+	const fx = "github.com/terraprovider/tf-msadmin/genframework/internal/followuptest/"
+	cfg := Config{Package: "provider", ClientsImport: fx + "clients", ClientField: "Pol", BindingsImport: fx + "pol", BindingsPkg: "pol"}
 	r := Resource{
 		Noun: "Policy", TFName: "policy", Description: "A policy.",
 		SparseWrite: true, SetAfterCreate: true, IdentityIsName: true,
@@ -493,6 +495,13 @@ func policyFixture() (Config, Resource) {
 		Read:   Op{Method: "GetPolicy", Params: "GetPolicyParams", IdentityField: "Identity"},
 		Update: Op{Method: "SetPolicy", Params: "SetPolicyParams", IdentityField: "Identity"},
 		Delete: Op{Method: "RemovePolicy", Params: "RemovePolicyParams", IdentityField: "Identity"},
+		Members: &MemberCollection{
+			TFName: "members", Field: "Members", Description: "Members.",
+			ReadMethod: "GetPolicyMember", ReadParams: "GetPolicyMemberParams",
+			UpdateMethod: "UpdatePolicyMember", UpdateParams: "UpdatePolicyMemberParams",
+			IdentityField: "Identity", MembersField: "Members",
+			ReadKeys: []string{"Name"},
+		},
 	}
 	return cfg, r
 }
