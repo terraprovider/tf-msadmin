@@ -128,7 +128,9 @@ type Attribute struct {
 	// It is for a parameter the Set-* cmdlet cannot take in that call, e.g. one
 	// that belongs to a parameter set without -Identity. Create then does not
 	// send it, as without SetAfterCreate: the state records the configured
-	// value, and the update planned by the next run writes it.
+	// value, and the update planned by the next run writes it. That plan needs
+	// a read that shows the value is missing, so Generate rejects it on a
+	// WriteOnly attribute.
 	SkipSetAfterCreate bool
 	// Toggle manages a bool attribute through companion Enable-/Disable- cmdlets
 	// (e.g. Enable-SafeLinksRule / Disable-SafeLinksRule -Identity) because

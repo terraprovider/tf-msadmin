@@ -100,6 +100,11 @@ func (r Resource) validate() error {
 			// Only such an attribute can be part of the follow-up at all.
 			return fmt.Errorf("attribute %s: SkipSetAfterCreate requires an attribute only Set-* accepts (InUpdate and not InCreate)", a.TFName)
 		}
+		if a.SkipSetAfterCreate && a.WriteOnly {
+			// Create would record the configured value without sending it, no read
+			// shows that it is missing, and so no plan would ever send it.
+			return fmt.Errorf("attribute %s: SkipSetAfterCreate cannot be combined with WriteOnly: no read shows the value Create did not send, so no plan would send it", a.TFName)
+		}
 		if a.Delta && a.Type != TypeStringSet {
 			return fmt.Errorf("attribute %s: Delta requires TypeStringSet", a.TFName)
 		}

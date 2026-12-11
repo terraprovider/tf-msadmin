@@ -207,3 +207,13 @@ func generateResource(t *testing.T, cfg Config, r Resource, name string) string 
 	t.Fatalf("%s was not generated", name)
 	return ""
 }
+
+// TestMembersAreKnownWhenTheCreateResponseStandsIn checks the Create path that
+// could not read the object back and saves the create response instead: that
+// object carries no members, so unconfigured ones, still unknown, are resolved
+// before the state is saved. Terraform rejects an unknown value in a state.
+func TestMembersAreKnownWhenTheCreateResponseStandsIn(t *testing.T) {
+	cfg, r := distributionGroupFixture(nil)
+	create := methodBody(t, generateResource(t, cfg, r, "distribution_group_resource.go"), "Create")
+	wantAll(t, create, "\t\treadDistributionGroup(ctx, obj, &plan)\n\t\tif plan.Members.IsUnknown() {\n\t\t\tplan.Members = stringSetValue(ctx, nil)\n\t\t}\n\t}\n")
+}
