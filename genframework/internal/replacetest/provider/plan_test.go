@@ -71,6 +71,13 @@ func dynamic(t *testing.T, typ tftypes.Object, v tftypes.Value) *tfprotov6.Dynam
 // Computed attribute that is not configured, its prior value.
 func plan(t *testing.T, prior, config vals) []string {
 	t.Helper()
+	replace, _ := planned(t, prior, config)
+	return replace
+}
+
+// planned is plan that also returns the planned values by attribute.
+func planned(t *testing.T, prior, config vals) ([]string, map[string]tftypes.Value) {
+	t.Helper()
 	ctx := context.Background()
 	typ, computed := vaultType(t)
 	proposed := vals{}
@@ -107,13 +114,21 @@ func plan(t *testing.T, prior, config vals) []string {
 		out = append(out, p.String())
 	}
 	sort.Strings(out)
-	return out
+	v, err := resp.PlannedState.Unmarshal(typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := map[string]tftypes.Value{}
+	if err := v.As(&attrs); err != nil {
+		t.Fatal(err)
+	}
+	return out, attrs
 }
 
 // imported is the state of an imported vault: what Read finds, and nothing of
 // the write-only attributes.
 func imported() vals {
-	return vals{"id": str("v1"), "identity": str("v1"), "name": str("v1"), "notes": str("n"), "region": str("west")}
+	return vals{"id": str("v1"), "identity": str("v1"), "name": str("v1"), "notes": str("n"), "region": str("west"), "zone": str("z1")}
 }
 
 // created is the state of a vault created with every write-only attribute.
@@ -174,12 +189,26 @@ func TestPlanZeroStateDoesNotReplace(t *testing.T) {
 // attribute here; without it the object would be replaced.)
 func TestPlanUnrelatedChangeDoesNotReplace(t *testing.T) {
 	config := vals{"name": str("v1"), "notes": str("changed")}
-	wantReplace(t, plan(t, created(), config))
+	replace, values := planned(t, created(), config)
+	wantReplace(t, replace)
+	// zone has no UseStateForUnknown: it stays unknown, so Terraform would
+	// honour a replacement path for it. region gets its prior value back.
+	if values["zone"].IsKnown() {
+		t.Errorf("zone is planned as %v, want unknown", values["zone"])
+	}
+	if !values["region"].Equal(str("west")) {
+		t.Errorf("region is planned as %v, want its prior value", values["region"])
+	}
 }
 
-// A configured create-time value that changes still forces replacement.
+// A configured create-time value that changes still forces replacement, with
+// UseStateForUnknown (region) and without (zone).
 func TestPlanReplacesWhenAReadableValueChanges(t *testing.T) {
-	config := configured()
-	config["region"] = str("east")
-	wantReplace(t, plan(t, created(), config), `AttributeName("region")`)
+	for name, v := range map[string]tftypes.Value{"region": str("east"), "zone": str("z2")} {
+		t.Run(name, func(t *testing.T) {
+			config := configured()
+			config[name] = v
+			wantReplace(t, plan(t, created(), config), `AttributeName("`+name+`")`)
+		})
+	}
 }

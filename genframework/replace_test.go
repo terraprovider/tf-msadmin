@@ -14,7 +14,8 @@ const (
 
 // vaultFixture is the resource of the replace fixture package: create-time
 // attributes of every type, write-only (replaced only when state records a
-// value) and readable (plain RequiresReplace), next to an updatable one.
+// value) and readable (replaced when a configured value changes), next to an
+// updatable one.
 func vaultFixture() (Config, Resource) {
 	const fx = "github.com/terraprovider/tf-msadmin/genframework/internal/replacetest/"
 	cfg := Config{Package: "provider", ClientsImport: fx + "clients", ClientField: "Svc", BindingsImport: fx + "api", BindingsPkg: "api"}
@@ -24,6 +25,9 @@ func vaultFixture() (Config, Resource) {
 			{TFName: "name", Field: "Name", APIName: "Name", Type: TypeString, Required: true, Replace: true, Description: "Name.", InCreate: true},
 			{TFName: "notes", Field: "Notes", APIName: "Notes", Type: TypeString, Computed: true, Description: "Notes.", InCreate: true, InUpdate: true},
 			{TFName: "region", Field: "Region", APIName: "Region", Type: TypeString, Computed: true, Replace: true, Description: "Region.", InCreate: true},
+			// Without Computed: Optional+Computed in the schema all the same, but
+			// without UseStateForUnknown, so an unrelated change leaves it unknown.
+			{TFName: "zone", Field: "Zone", APIName: "Zone", Type: TypeString, Replace: true, Description: "Zone.", InCreate: true},
 			{TFName: "secret", Field: "Secret", APIName: "Secret", Type: TypeString, Computed: true, Sensitive: true, WriteOnly: true, Replace: true, Description: "Secret.", InCreate: true},
 			{TFName: "copy_owner", Field: "CopyOwner", APIName: "CopyOwner", Type: TypeBool, Computed: true, WriteOnly: true, Replace: true, Description: "CopyOwner.", InCreate: true},
 			{TFName: "quota", Field: "Quota", APIName: "Quota", Type: TypeInt, Computed: true, WriteOnly: true, Replace: true, Description: "Quota.", InCreate: true},
@@ -86,7 +90,7 @@ func TestWriteOnlyReplaceHelperPerType(t *testing.T) {
 	)
 
 	// Only the helpers in use, and only their imports.
-	r.Attributes = r.Attributes[:5] // name, notes, region, secret, copy_owner
+	r.Attributes = r.Attributes[:6] // name, notes, region, zone, secret, copy_owner
 	reg = generateResource(t, cfg, r, "zz_generated_resources.go")
 	for _, unwanted := range []string{"replaceIfWriteOnlyRecordedInt64", "replaceIfWriteOnlyRecordedSet", "int64planmodifier", "setplanmodifier"} {
 		if strings.Contains(reg, unwanted) {

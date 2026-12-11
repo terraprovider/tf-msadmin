@@ -18,6 +18,7 @@ type NewVaultParams struct {
 	Name      string
 	Notes     string
 	Region    string
+	Zone      string
 	Secret    string
 	CopyOwner bool
 	Quota     int64
