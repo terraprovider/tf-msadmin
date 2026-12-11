@@ -284,7 +284,15 @@ func genCreate(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg st
 		// as it does for an object that is not found. Without the call a failed
 		// read fails the create, as it does without a follow-up.
 		fmt.Fprintf(b, "\tvar rd diag.Diagnostics\n")
-		fmt.Fprintf(b, "\tif !r.refresh(ctx, ident, &plan, &rd, reflected) {\n")
+		// The follow-up is a Set-* like that of Update, so a value that flaps
+		// after it needs the same number of reflecting reads (see
+		// Attribute.SettleReads). It counts when the follow-up carried it.
+		refresh := "r.refresh(ctx, ident, &plan, &rd, reflected)"
+		if r.followUpSettles() {
+			genSettleReads(b, r.followUpAttrs(), false)
+			refresh = "r.refreshN(ctx, ident, &plan, &rd, reflected, reads)"
+		}
+		fmt.Fprintf(b, "\tif !%s {\n", refresh)
 		if r.IdentityIsName {
 			// New-* of a name-keyed resource may return no object, so nothing
 			// stands in for a read that failed. A Set-* that went through for
@@ -773,14 +781,7 @@ func genUpdate(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg st
 	if r.hasSettleReads() {
 		// An attribute that flaps longer than ReflectedReads raises the read
 		// count, but only when it changed in this Update.
-		fmt.Fprintf(b, "\treads := resourcex.ReflectedReads\n")
-		for _, a := range r.Attributes {
-			if a.SettleReads <= 0 {
-				continue
-			}
-			f := a.Field
-			fmt.Fprintf(b, "\tif !cfg.%s.IsUnknown() && !cfg.%s.IsNull() && !cfg.%s.Equal(state.%s) && reads < %d {\n\t\treads = %d\n\t}\n", f, f, f, f, a.SettleReads, a.SettleReads)
-		}
+		genSettleReads(b, r.Attributes, true)
 		fmt.Fprintf(b, "\tr.refreshN(ctx, id, &plan, &resp.Diagnostics, reflected, reads)\n")
 	} else {
 		fmt.Fprintf(b, "\tr.refresh(ctx, id, &plan, &resp.Diagnostics, reflected)\n")
@@ -1299,18 +1300,7 @@ func genToggleReflected(b *bytes.Buffer, r Resource) {
 // sends every configured attribute, so there it counts whenever it is planned
 // and was put on the wire (see followUpStmt).
 func genScalarReflected(b *bytes.Buffer, r Resource, changed bool) {
-	sent := func(a Attribute) string {
-		f := a.Field
-		cond := fmt.Sprintf("!cfg.%s.IsUnknown() && !cfg.%s.IsNull()", f, f)
-		switch {
-		case changed:
-			cond += fmt.Sprintf(" && !cfg.%s.Equal(state.%s)", f, f)
-		case a.Type == TypeString && !a.PointerParam:
-			// The follow-up does not send an empty string in a value field.
-			cond += fmt.Sprintf(" && cfg.%s.ValueString() != \"\"", f)
-		}
-		return cond
-	}
+	sent := func(a Attribute) string { return a.sentCond(changed) }
 	for _, a := range r.Attributes {
 		if a.InUpdate && len(a.StateMap) > 0 {
 			// A mapped string: wait until the mapped read shows the written value,
@@ -1341,6 +1331,36 @@ func genScalarReflected(b *bytes.Buffer, r Resource, changed bool) {
 		fmt.Fprintf(b, "\tif %s {\n", sent(a))
 		fmt.Fprintf(b, "\t\tprev, want := reflected, cfg.%s.%s()\n", f, value)
 		fmt.Fprintf(b, "\t\treflected = func(obj map[string]any) bool {\n\t\t\treturn prev(obj) && (%s || %s == want)\n\t\t}\n\t}\n", absent, read)
+	}
+}
+
+// sentCond renders the condition under which a Set-* carried the attribute, over
+// `cfg`, the planned values. With changed (Update) that is a planned value that
+// differs from `state`, which must be in scope. Without it (Create's follow-up
+// Set-*, which has no state and sends every configured attribute) it is a
+// planned value that was put on the wire (see followUpStmt).
+func (a Attribute) sentCond(changed bool) string {
+	f := a.Field
+	cond := fmt.Sprintf("!cfg.%s.IsUnknown() && !cfg.%s.IsNull()", f, f)
+	switch {
+	case changed:
+		cond += fmt.Sprintf(" && !cfg.%s.Equal(state.%s)", f, f)
+	case a.Type == TypeString && !a.PointerParam:
+		// The follow-up does not send an empty string in a value field.
+		cond += fmt.Sprintf(" && cfg.%s.ValueString() != \"\"", f)
+	}
+	return cond
+}
+
+// genSettleReads emits the variable `reads`, the number of consecutive
+// reflecting reads the wait that follows needs: resourcex.ReflectedReads, raised
+// to the SettleReads of each of attrs the Set-* carried (see sentCond).
+func genSettleReads(b *bytes.Buffer, attrs []Attribute, changed bool) {
+	fmt.Fprintf(b, "\treads := resourcex.ReflectedReads\n")
+	for _, a := range attrs {
+		if a.SettleReads > 0 {
+			fmt.Fprintf(b, "\tif %s && reads < %d {\n\t\treads = %d\n\t}\n", a.sentCond(changed), a.SettleReads, a.SettleReads)
+		}
 	}
 }
 

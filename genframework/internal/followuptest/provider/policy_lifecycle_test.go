@@ -94,6 +94,34 @@ func TestContextEndingDuringTheWaitKeepsAnObjectNewDidNotReturn(t *testing.T) {
 	}
 }
 
+// The notes of a policy need three reflecting reads after a Set-Policy
+// (SettleReads). Create's follow-up is such a Set-Policy, so its read-back reads
+// the policy three times before it accepts the value; the default is two.
+func TestCreateReadBackWaitsForTheSettleReadsOfWhatItSent(t *testing.T) {
+	t.Parallel()
+	s := &pol.Service{}
+	created := createPolicy(t, context.Background(), s, "kept")
+	if e := errs(created.Diagnostics); e != "" || len(warnings(created.Diagnostics)) != 0 {
+		t.Fatalf("create: %s %v", e, warnings(created.Diagnostics))
+	}
+	if got := strings.Join(s.Calls, " "); got != "New-Policy Set-Policy Get-Policy Get-Policy Get-Policy Get-PolicyMember" {
+		t.Errorf("want three reads of the policy after the follow-up, got %s", got)
+	}
+}
+
+// Nothing was sent, so there is nothing to settle: one read.
+func TestCreateReadBackWithoutFollowUpReadsOnce(t *testing.T) {
+	t.Parallel()
+	s := &pol.Service{}
+	created := createPolicy(t, context.Background(), s, "")
+	if e := errs(created.Diagnostics); e != "" {
+		t.Fatalf("create: %s", e)
+	}
+	if got := strings.Join(s.Calls, " "); got != "New-Policy Get-Policy Get-PolicyMember" {
+		t.Errorf("want one read of the policy, got %s", got)
+	}
+}
+
 // Without a Set-Policy that went through, nothing but New-Policy says the
 // object exists, so a create that got no object and cannot read one fails as it
 // does without a follow-up.

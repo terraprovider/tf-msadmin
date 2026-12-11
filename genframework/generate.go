@@ -267,6 +267,17 @@ func (r Resource) hasSettleReads() bool {
 	return false
 }
 
+// followUpSettles reports whether an attribute of Create's follow-up Set-* raises
+// the read count of the read-back after it.
+func (r Resource) followUpSettles() bool {
+	for _, a := range r.followUpAttrs() {
+		if a.SettleReads > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // hasUpdateDelta reports whether a Set-* write may clear a list via a Remove
 // delta, which needs the current() re-read emitted by genCurrent.
 func (r Resource) hasUpdateDelta() bool {
