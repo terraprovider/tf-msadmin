@@ -32,13 +32,18 @@ const (
 // replaceIfRecordedDoc is the comment every replaceIfWriteOnlyRecorded* helper
 // carries.
 const replaceIfRecordedDoc = `// %s forces replacement for a changed write-only
-// create-time %s only when it is configured and state records one. Nothing
-// reads the value back, so an empty state value (null or the zero value, e.g.
-// after import or from before the attribute was write-only) says nothing about
-// what the object was created with; setting it then only records it. An
-// unconfigured value is unknown here whenever anything else changes, and it
-// keeps its state value, so it never replaces. A configured non-zero value over
-// an unrecorded one is only recorded, not sent, so the plan warns about it.
+// create-time %s that is configured. Nothing reads the value back, so an
+// empty state value (null or the zero value) says what the object was created
+// with only if this provider created it, which the private state key %q
+// records. Then a configured non-zero value replaces the object as a changed
+// one does. Without the key (an imported object, or one created before the key
+// existed, whose state may hold a value read back before the attribute was
+// write-only) setting it only records it, and the plan warns about that. A
+// configured value that is still unknown counts as non-zero on a marked
+// object, since the plan must decide now; on an unmarked one it is recorded
+// without a warning, since it may turn out zero. An unconfigured value is
+// unknown here whenever anything else changes, and it keeps its state value,
+// so it never replaces.
 `
 
 // replaceIfRecordedWarning is the warning a replaceIfWriteOnlyRecorded* helper
@@ -47,7 +52,7 @@ const replaceIfRecordedDoc = `// %s forces replacement for a changed write-only
 // Create does send the value, so the text holds for an in-place update only.
 const (
 	replaceIfRecordedSummary = "Create-time value only recorded in an in-place update: "
-	replaceIfRecordedDetail  = "The state records no value for this create-time setting: the object was imported, or created without it. " +
+	replaceIfRecordedDetail  = "The state records no value for this create-time setting, and the object was imported or created by an earlier version of the provider, so nothing shows that it lacks the value. " +
 		"If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. " +
 		"If the object does not have this value yet, recreate it with -replace. " +
 		"If the plan replaces the object anyway, the new object is created with the value."
@@ -66,12 +71,17 @@ func replaceIfRecordedHelper(t AttrType, pkgImport, what, reqType, nonZero strin
 		used: func(r Resource, a Attribute) bool {
 			return !r.DataSourceOnly && a.replaceIfRecorded() && a.replaceIfRecordedHelper() == name
 		},
-		source: fmt.Sprintf(replaceIfRecordedDoc, name, what) +
-			fmt.Sprintf("func %s(_ context.Context, req planmodifier.%s, resp *%s.RequiresReplaceIfFuncResponse) {\n", name, reqType, pkg) +
+		source: fmt.Sprintf(replaceIfRecordedDoc, name, what, writeOnlyCreatedKey) +
+			fmt.Sprintf("func %s(ctx context.Context, req planmodifier.%s, resp *%s.RequiresReplaceIfFuncResponse) {\n", name, reqType, pkg) +
 			"\tif req.ConfigValue.IsNull() {\n\t\treturn\n\t}\n" +
 			fmt.Sprintf("\tif %s {\n\t\tresp.RequiresReplace = true\n\t\treturn\n\t}\n", fmt.Sprintf(nonZero, "req.StateValue")) +
-			fmt.Sprintf("\tif %s {\n\t\tresp.Diagnostics.AddAttributeWarning(req.Path, %q+req.Path.String(), %q)\n\t}\n}\n",
-				fmt.Sprintf(nonZero, "req.PlanValue"), replaceIfRecordedSummary, replaceIfRecordedDetail),
+			// A configured value that is still unknown may turn out non-zero;
+			// the plan has to say now whether the object is replaced.
+			"\tunknown := req.PlanValue.IsUnknown()\n" +
+			fmt.Sprintf("\tif !unknown && !(%s) {\n\t\treturn\n\t}\n", fmt.Sprintf(nonZero, "req.PlanValue")) +
+			fmt.Sprintf("\tif req.Private != nil {\n\t\tif created, _ := req.Private.GetKey(ctx, %q); len(created) > 0 {\n\t\t\tresp.RequiresReplace = true\n\t\t\treturn\n\t\t}\n\t}\n", writeOnlyCreatedKey) +
+			fmt.Sprintf("\tif !unknown {\n\t\tresp.Diagnostics.AddAttributeWarning(req.Path, %q+req.Path.String(), %q)\n\t}\n}\n",
+				replaceIfRecordedSummary, replaceIfRecordedDetail),
 	}
 }
 

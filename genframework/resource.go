@@ -337,8 +337,22 @@ func genCreate(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg st
 		fmt.Fprintf(b, "\t\tread%sMembers(ctx, %s, ident, &plan)\n\t}\n", r.Noun, svc)
 	}
 	fmt.Fprintf(b, "\tr.reconcileState(&cfg, &plan)\n")
+	if r.hasReplaceIfRecorded() {
+		// This object was created here, with whatever its write-only create-time
+		// attributes recorded; an unrecorded one was really not set (see
+		// replaceIfWriteOnlyRecorded*). Imported objects, and those created
+		// before this key existed, do not carry it.
+		fmt.Fprintf(b, "\tresp.Diagnostics.Append(resp.Private.SetKey(ctx, %q, []byte(\"true\"))...)\n", writeOnlyCreatedKey)
+	}
 	fmt.Fprintf(b, "\tresp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)\n}\n\n")
 }
+
+// writeOnlyCreatedKey is the private state key Create sets on an object it
+// created that has write-only create-time attributes. With it, an unrecorded
+// value is one the object was created without, so configuring it later
+// replaces the object; without it (an import, or an object created before the
+// key existed) the value is only recorded (see replaceIfWriteOnlyRecorded*).
+const writeOnlyCreatedKey = "write_only_created"
 
 // followUpPendingKey is the private state key Create sets when its follow-up
 // Set-* did not go through although a write-only attribute was configured, and

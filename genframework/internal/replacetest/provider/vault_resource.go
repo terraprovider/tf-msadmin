@@ -148,6 +148,7 @@ func (r *vaultResource) Create(ctx context.Context, req resource.CreateRequest, 
 		readVault(ctx, obj, &plan)
 	}
 	r.reconcileState(&cfg, &plan)
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, "write_only_created", []byte("true"))...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
