@@ -48,9 +48,11 @@ type Attribute struct {
 	// it and reconcile keeps the configured value authoritative. An unconfigured
 	// non-Required one is stored as null after apply. With Replace, a state
 	// value that records nothing (null or the zero value: "", false, 0, an
-	// empty set; e.g. after import, or read back before the attribute was
-	// write-only) does not force replacement: setting the value then only
-	// records it.
+	// empty set) forces replacement only on an object this provider created,
+	// which Create marks in private state. On an imported one, or one created
+	// before the mark existed (its state may hold a value read back before the
+	// attribute was write-only), setting the value only records it, with a plan
+	// warning.
 	WriteOnly bool
 	// DataSourceReads, on a WriteOnly attribute, marks one the API does return,
 	// but not in the configured form (exo: a group's Name as "<name>_<object

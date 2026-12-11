@@ -116,12 +116,19 @@ type planned struct {
 	values   map[string]tftypes.Value // planned values
 	warnings []string                 // warning summaries, sorted
 	state    *tfprotov6.DynamicValue  // the planned state, for an apply
+	private  []byte                   // the planned private state, for an apply
 }
 
 // plan plans config over prior the way Terraform does. The proposed new state
 // is what Terraform core sends: the configured values, and for a Computed
 // attribute that is not configured, its prior value. A nil prior plans a create.
 func plan(t *testing.T, srv tfprotov6.ProviderServer, prior, config vals) planned {
+	t.Helper()
+	return planPrivate(t, srv, prior, nil, config)
+}
+
+// planPrivate is plan over an object whose private state is priorPrivate.
+func planPrivate(t *testing.T, srv tfprotov6.ProviderServer, prior vals, priorPrivate []byte, config vals) planned {
 	t.Helper()
 	typ, computed := vaultType(t)
 	proposed := vals{}
@@ -141,6 +148,7 @@ func plan(t *testing.T, srv tfprotov6.ProviderServer, prior, config vals) planne
 	resp, err := srv.PlanResourceChange(context.Background(), &tfprotov6.PlanResourceChangeRequest{
 		TypeName:         "fx_vault",
 		PriorState:       dynamic(t, typ, priorState),
+		PriorPrivate:     priorPrivate,
 		ProposedNewState: dynamic(t, typ, object(typ, proposed)),
 		Config:           dynamic(t, typ, object(typ, config)),
 	})
@@ -159,7 +167,7 @@ func plan(t *testing.T, srv tfprotov6.ProviderServer, prior, config vals) planne
 		}
 	}
 	sort.Strings(p.warnings)
-	p.values, p.state = attrsOf(t, typ, resp.PlannedState), resp.PlannedState
+	p.values, p.state, p.private = attrsOf(t, typ, resp.PlannedState), resp.PlannedState, resp.PlannedPrivate
 	return p
 }
 

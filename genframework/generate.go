@@ -613,6 +613,18 @@ func (a Attribute) replaceIfRecorded() bool {
 	return a.Replace && a.WriteOnly
 }
 
+// hasReplaceIfRecorded reports whether an attribute uses a
+// replaceIfWriteOnlyRecorded* helper, so Create marks the objects it creates
+// (see writeOnlyCreatedKey).
+func (r Resource) hasReplaceIfRecorded() bool {
+	for _, a := range r.Attributes {
+		if a.replaceIfRecorded() {
+			return true
+		}
+	}
+	return false
+}
+
 // replaceIfRecordedHelper names the registration helper that implements
 // replaceIfRecorded for the attribute's type.
 func (a Attribute) replaceIfRecordedHelper() string {

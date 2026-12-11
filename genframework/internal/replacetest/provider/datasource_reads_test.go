@@ -17,34 +17,51 @@ import (
 // apply creates a vault from config through plan and apply and returns its state.
 func apply(t *testing.T, srv tfprotov6.ProviderServer, config vals) map[string]tftypes.Value {
 	t.Helper()
+	state, _ := create(t, srv, config)
+	return state
+}
+
+// create is apply that also returns the private state of the new object.
+func create(t *testing.T, srv tfprotov6.ProviderServer, config vals) (map[string]tftypes.Value, []byte) {
+	t.Helper()
 	typ, _ := vaultType(t)
 	p := plan(t, srv, nil, config)
 	resp, err := srv.ApplyResourceChange(context.Background(), &tfprotov6.ApplyResourceChangeRequest{
-		TypeName:     "fx_vault",
-		PriorState:   dynamic(t, typ, tftypes.NewValue(typ, nil)),
-		PlannedState: p.state,
-		Config:       dynamic(t, typ, object(typ, config)),
+		TypeName:       "fx_vault",
+		PriorState:     dynamic(t, typ, tftypes.NewValue(typ, nil)),
+		PlannedState:   p.state,
+		PlannedPrivate: p.private,
+		Config:         dynamic(t, typ, object(typ, config)),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	failOnError(t, "apply", resp.Diagnostics)
-	return attrsOf(t, typ, resp.NewState)
+	return attrsOf(t, typ, resp.NewState), resp.Private
 }
 
 // refresh reads the vault over prior state, as a refresh or an import does.
 func refresh(t *testing.T, srv tfprotov6.ProviderServer, prior vals) map[string]tftypes.Value {
 	t.Helper()
+	state, _ := refreshPrivate(t, srv, prior, nil)
+	return state
+}
+
+// refreshPrivate is refresh over an object whose private state is private,
+// and also returns the private state after the read.
+func refreshPrivate(t *testing.T, srv tfprotov6.ProviderServer, prior vals, private []byte) (map[string]tftypes.Value, []byte) {
+	t.Helper()
 	typ, _ := vaultType(t)
 	resp, err := srv.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{
 		TypeName:     "fx_vault",
 		CurrentState: dynamic(t, typ, object(typ, prior)),
+		Private:      private,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	failOnError(t, "read", resp.Diagnostics)
-	return attrsOf(t, typ, resp.NewState)
+	return attrsOf(t, typ, resp.NewState), resp.Private
 }
 
 // readDataSource reads the data source with the given config values.
@@ -140,21 +157,30 @@ func TestDataSourceReadsSingularAndPluralShowTheAPIForm(t *testing.T) {
 // new state.
 func update(t *testing.T, srv tfprotov6.ProviderServer, state map[string]tftypes.Value, config vals) map[string]tftypes.Value {
 	t.Helper()
+	newState, _ := updatePrivate(t, srv, state, nil, config)
+	return newState
+}
+
+// updatePrivate is update of an object whose private state is private, and
+// also returns the private state after the update.
+func updatePrivate(t *testing.T, srv tfprotov6.ProviderServer, state map[string]tftypes.Value, private []byte, config vals) (map[string]tftypes.Value, []byte) {
+	t.Helper()
 	typ, _ := vaultType(t)
 	prior := vals(state)
-	p := plan(t, srv, prior, config)
+	p := planPrivate(t, srv, prior, private, config)
 	wantReplace(t, p)
 	resp, err := srv.ApplyResourceChange(context.Background(), &tfprotov6.ApplyResourceChangeRequest{
-		TypeName:     "fx_vault",
-		PriorState:   dynamic(t, typ, object(typ, prior)),
-		PlannedState: p.state,
-		Config:       dynamic(t, typ, object(typ, config)),
+		TypeName:       "fx_vault",
+		PriorState:     dynamic(t, typ, object(typ, prior)),
+		PlannedState:   p.state,
+		PlannedPrivate: p.private,
+		Config:         dynamic(t, typ, object(typ, config)),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	failOnError(t, "update", resp.Diagnostics)
-	return attrsOf(t, typ, resp.NewState)
+	return attrsOf(t, typ, resp.NewState), resp.Private
 }
 
 // alias is updatable and returned as "<alias>@vault". The post-update wait

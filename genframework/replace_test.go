@@ -88,7 +88,9 @@ func TestWriteOnlyReplaceHelperPerType(t *testing.T) {
 			t.Errorf("resource missing %q", want)
 		}
 	}
-	recorded := "\tif req.ConfigValue.IsNull() {\n\t\treturn\n\t}\n\tif %s {\n\t\tresp.RequiresReplace = true\n\t\treturn\n\t}\n\tif %s {\n\t\tresp.Diagnostics.AddAttributeWarning(req.Path, \"Create-time value only recorded in an in-place update: \"+req.Path.String(), "
+	recorded := "\tif req.ConfigValue.IsNull() {\n\t\treturn\n\t}\n\tif %s {\n\t\tresp.RequiresReplace = true\n\t\treturn\n\t}\n\tif !(%s) {\n\t\treturn\n\t}\n" +
+		"\tif req.Private != nil {\n\t\tif created, _ := req.Private.GetKey(ctx, \"write_only_created\"); len(created) > 0 {\n\t\t\tresp.RequiresReplace = true\n\t\t\treturn\n\t\t}\n\t}\n" +
+		"\tresp.Diagnostics.AddAttributeWarning(req.Path, \"Create-time value only recorded in an in-place update: \"+req.Path.String(), "
 	wantAll(t, reg,
 		fmt.Sprintf(recorded, `req.StateValue.ValueString() != ""`, `req.PlanValue.ValueString() != ""`),
 		fmt.Sprintf(recorded, "req.StateValue.ValueBool()", "req.PlanValue.ValueBool()"),
@@ -161,5 +163,19 @@ func TestUpdateWaitSkipsWriteOnly(t *testing.T) {
 	wantAll(t, update, "\t\t\"Notes\": cfg.Notes,\n")
 	if strings.Contains(update, `"Alias": cfg.Alias`) || strings.Contains(update, "cfg.Alias.ValueString()") {
 		t.Errorf("Update waits for a write-only value:\n%s", update)
+	}
+}
+
+// Create marks the objects it creates only when an attribute needs the mark
+// (a write-only create-time one), and after reconcileState, right before the
+// state is set.
+func TestCreateMarksOnlyWithWriteOnlyReplace(t *testing.T) {
+	cfg, r := vaultFixture()
+	create := methodBody(t, generateResource(t, cfg, r, "vault_resource.go"), "Create")
+	wantAll(t, create, "\tr.reconcileState(&cfg, &plan)\n\tresp.Diagnostics.Append(resp.Private.SetKey(ctx, \"write_only_created\", []byte(\"true\"))...)\n\tresp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)\n")
+
+	cfg, r = typedFixture()
+	if src := generateResource(t, cfg, r, "hosted_content_filter_policy_resource.go"); strings.Contains(src, "write_only_created") {
+		t.Error("a resource without write-only create-time attributes marks its objects")
 	}
 }
