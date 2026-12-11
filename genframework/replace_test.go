@@ -36,6 +36,9 @@ func vaultFixture() (Config, Resource) {
 			{TFName: "owners", Field: "Owners", APIName: "Owners", Type: TypeStringSet, Computed: true, WriteOnly: true, Replace: true, Description: "Owners.", InCreate: true},
 			// Returned, but as "<label>_<guid>" (exo: a unified group's Name).
 			{TFName: "label", Field: "Label", APIName: "Label", Type: TypeString, Computed: true, WriteOnly: true, DataSourceReads: true, Replace: true, Description: "Label.", InCreate: true},
+			// Updatable, returned as "<alias>@vault": the post-update wait must not
+			// wait for the configured form.
+			{TFName: "alias", Field: "Alias", APIName: "Alias", Type: TypeString, Computed: true, WriteOnly: true, DataSourceReads: true, Description: "Alias.", InCreate: true, InUpdate: true},
 		},
 		Plural: true,
 		Create: Op{Method: "NewVault", Params: "NewVaultParams"},
@@ -136,5 +139,27 @@ func TestDataSourceReadsRequiresWriteOnly(t *testing.T) {
 	r.Attributes[1].DataSourceReads = true // notes
 	if _, err := Generate(cfg, []Resource{r}); err == nil || !strings.Contains(err.Error(), "DataSourceReads requires WriteOnly") {
 		t.Errorf("want the DataSourceReads validation error, got %v", err)
+	}
+}
+
+func TestSettleReadsRejectsWriteOnly(t *testing.T) {
+	cfg, r := vaultFixture()
+	for i := range r.Attributes {
+		if r.Attributes[i].TFName == "alias" {
+			r.Attributes[i].SettleReads = 3
+		}
+	}
+	if _, err := Generate(cfg, []Resource{r}); err == nil || !strings.Contains(err.Error(), "SettleReads cannot be combined with WriteOnly") {
+		t.Errorf("want the SettleReads/WriteOnly validation error, got %v", err)
+	}
+}
+
+// Update's wait checks no write-only value: none is read back as configured.
+func TestUpdateWaitSkipsWriteOnly(t *testing.T) {
+	cfg, r := vaultFixture()
+	update := methodBody(t, generateResource(t, cfg, r, "vault_resource.go"), "Update")
+	wantAll(t, update, "\t\t\"Notes\": cfg.Notes,\n")
+	if strings.Contains(update, `"Alias": cfg.Alias`) || strings.Contains(update, "cfg.Alias.ValueString()") {
+		t.Errorf("Update waits for a write-only value:\n%s", update)
 	}
 }

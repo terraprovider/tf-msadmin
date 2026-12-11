@@ -771,10 +771,12 @@ func genUpdate(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg st
 	// (not getString) and the API normalizes them (key case, added fields), so a
 	// getString-based reflection would never match and would stall the refresh.
 	// StateMap strings are read from StateField, not APIName, so genScalarReflected
-	// checks them through the map instead.
+	// checks them through the map instead. WriteOnly ones are excluded too: the
+	// object never carries the configured value (absent, or another form with
+	// DataSourceReads), so the wait would spend its whole budget on them.
 	fmt.Fprintf(b, "\treflected := reconcile.ReflectsFields(map[string]types.String{\n")
 	for _, a := range r.Attributes {
-		if a.InUpdate && a.Type == TypeString && !a.Object && len(a.StateMap) == 0 {
+		if a.InUpdate && a.Type == TypeString && !a.Object && len(a.StateMap) == 0 && !a.WriteOnly {
 			fmt.Fprintf(b, "\t\t%q: cfg.%s,\n", a.APIName, a.Field)
 		}
 	}
@@ -1315,6 +1317,9 @@ func genToggleReflected(b *bytes.Buffer, r Resource) {
 func genScalarReflected(b *bytes.Buffer, r Resource, changed bool) {
 	sent := func(a Attribute) string { return a.sentCond(changed) }
 	for _, a := range r.Attributes {
+		if a.WriteOnly {
+			continue // no read shows the configured value
+		}
 		if a.InUpdate && len(a.StateMap) > 0 {
 			// A mapped string: wait until the mapped read shows the written value,
 			// unless the object does not carry the state property at all.

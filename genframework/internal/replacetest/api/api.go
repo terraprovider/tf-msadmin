@@ -28,6 +28,7 @@ type NewVaultParams struct {
 	Quota     int64
 	Owners    []string
 	Label     string
+	Alias     string
 }
 
 type GetVaultParams struct{ Identity string }
@@ -35,14 +36,16 @@ type GetVaultParams struct{ Identity string }
 type SetVaultParams struct {
 	Identity string
 	Notes    string
+	Alias    string
 }
 
 type RemoveVaultParams struct{ Identity string }
 
-// Service holds vaults by name.
+// Service holds vaults by name. Gets counts GetVault calls.
 type Service struct {
 	mu     sync.Mutex
 	vaults map[string]map[string]any
+	Gets   int
 }
 
 func (s *Service) NewVault(_ context.Context, p NewVaultParams) (Result, error) {
@@ -56,6 +59,9 @@ func (s *Service) NewVault(_ context.Context, p NewVaultParams) (Result, error) 
 	if p.Label != "" {
 		v["Label"] = p.Label + "_" + guid
 	}
+	if p.Alias != "" {
+		v["Alias"] = p.Alias + "@vault"
+	}
 	s.vaults[p.Name] = v
 	return Result{Value: []map[string]any{copyOf(v)}}, nil
 }
@@ -64,6 +70,7 @@ func (s *Service) NewVault(_ context.Context, p NewVaultParams) (Result, error) 
 func (s *Service) GetVault(_ context.Context, p GetVaultParams) (Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.Gets++
 	if p.Identity == "" {
 		names := make([]string, 0, len(s.vaults))
 		for n := range s.vaults {
@@ -90,7 +97,12 @@ func (s *Service) SetVault(_ context.Context, p SetVaultParams) (Result, error) 
 	if !ok {
 		return Result{}, ErrNotFound
 	}
-	v["Notes"] = p.Notes
+	if p.Notes != "" {
+		v["Notes"] = p.Notes
+	}
+	if p.Alias != "" {
+		v["Alias"] = p.Alias + "@vault"
+	}
 	return Result{}, nil
 }
 

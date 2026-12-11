@@ -142,6 +142,9 @@ func (r Resource) validate() error {
 			return fmt.Errorf("attribute %s: SettleReads must not be negative", a.TFName)
 		case a.SettleReads > 0 && !a.InUpdate:
 			return fmt.Errorf("attribute %s: SettleReads requires InUpdate", a.TFName)
+		case a.SettleReads > 0 && a.WriteOnly:
+			// Only an attribute the wait checks can raise its read count.
+			return fmt.Errorf("attribute %s: SettleReads cannot be combined with WriteOnly: no read shows the written value", a.TFName)
 		}
 		if t := a.Toggle; t != nil {
 			switch {

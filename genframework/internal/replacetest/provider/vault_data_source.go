@@ -44,6 +44,7 @@ func (d *vaultDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, 
 			"quota":      schema.Int64Attribute{Computed: true, Description: "Quota."},
 			"owners":     schema.SetAttribute{ElementType: types.StringType, Computed: true, Description: "Owners."},
 			"label":      schema.StringAttribute{Computed: true, Description: "Label."},
+			"alias":      schema.StringAttribute{Computed: true, Description: "Alias."},
 		},
 	}
 }

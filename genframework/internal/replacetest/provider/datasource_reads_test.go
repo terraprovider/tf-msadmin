@@ -135,3 +135,42 @@ func TestDataSourceReadsSingularAndPluralShowTheAPIForm(t *testing.T) {
 	wantValue(t, "plural label of v1", labels["v1"], str("blue_g-v1"))
 	wantValue(t, "plural label of v2", labels["v2"], str(""))
 }
+
+// update applies config over the state of an existing vault and returns the
+// new state.
+func update(t *testing.T, srv tfprotov6.ProviderServer, state map[string]tftypes.Value, config vals) map[string]tftypes.Value {
+	t.Helper()
+	typ, _ := vaultType(t)
+	prior := vals(state)
+	p := plan(t, srv, prior, config)
+	wantReplace(t, p)
+	resp, err := srv.ApplyResourceChange(context.Background(), &tfprotov6.ApplyResourceChangeRequest{
+		TypeName:     "fx_vault",
+		PriorState:   dynamic(t, typ, object(typ, prior)),
+		PlannedState: p.state,
+		Config:       dynamic(t, typ, object(typ, config)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failOnError(t, "update", resp.Diagnostics)
+	return attrsOf(t, typ, resp.NewState)
+}
+
+// alias is updatable and returned as "<alias>@vault". The post-update wait
+// checks only what a read can show, so it does not wait for "b" to appear:
+// it needs the two reflecting reads of the notes, and no more.
+func TestDataSourceReadsUpdateDoesNotWaitForTheConfiguredForm(t *testing.T) {
+	svc := &api.Service{}
+	srv := server(t, svc)
+	state := apply(t, srv, vals{"name": str("v1"), "alias": str("a")})
+	wantValue(t, "alias after create", state["alias"], str("a"))
+
+	before := svc.Gets
+	state = update(t, srv, state, vals{"name": str("v1"), "notes": str("n2"), "alias": str("b")})
+	if reads := svc.Gets - before; reads != 2 {
+		t.Errorf("update read the vault %d times, want 2 (two reflecting reads)", reads)
+	}
+	wantValue(t, "alias after update", state["alias"], str("b"))
+	wantValue(t, "notes after update", state["notes"], str("n2"))
+}
