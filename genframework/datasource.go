@@ -231,8 +231,20 @@ func genPluralDataSource(cfg Config, r Resource) ([]byte, error) {
 	// source (and so leaves it unset for IdentityIsName), but a list element has no
 	// input identity — populate it from the read-back object here.
 	fmt.Fprintf(&b, "\t\te.Identity = types.StringValue(%s)\n", r.identityReadExpr())
+	// read<Noun> leaves a write-only value it never reads as it finds it. In a
+	// list element that is the Go zero value, which for a set has no element
+	// type, and the framework rejects it ("MISSING TYPE"). Make it a typed null.
+	// A RawJSON model has no attribute fields (Attributes are ignored).
+	for _, a := range r.Attributes {
+		if a.WriteOnly && !a.DataSourceReads && !r.RawJSON {
+			fmt.Fprintf(&b, "\t\te.%s = %s\n", a.Field, a.nullValue())
+		}
+	}
 	if r.Members != nil {
-		fmt.Fprintf(&b, "\t\te.%s = stringSetValue(ctx, nil)\n", r.Members.Field)
+		// The list does not read each object's members (one more call per
+		// object), so they are unknown to it: null, not an empty set, which
+		// would read as "no members". stringSetValue may map nil to an empty set.
+		fmt.Fprintf(&b, "\t\te.%s = types.SetNull(types.StringType)\n", r.Members.Field)
 	}
 	fmt.Fprintf(&b, "\t\tdata.Items = append(data.Items, e)\n")
 	fmt.Fprintf(&b, "\t}\n")

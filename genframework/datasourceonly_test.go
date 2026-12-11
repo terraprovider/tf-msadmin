@@ -89,3 +89,39 @@ func TestRawJSONDataSource(t *testing.T) {
 		}
 	}
 }
+
+// TestRawJSONPluralIgnoresWriteOnly verifies that a raw-json plural data source
+// does not touch Attributes: its model has no field for them, so the typed
+// null of a write-only one would not compile.
+func TestRawJSONPluralIgnoresWriteOnly(t *testing.T) {
+	cfg := Config{
+		Package: "provider", ClientsImport: "example.com/clients", ClientField: "EXO",
+		BindingsImport: "github.com/terraprovider/go-exoscc/exo", BindingsPkg: "exo",
+	}
+	r := Resource{
+		Noun: "FederationTrust", TFName: "federation_trust", Description: "Federation trust.",
+		Read:           Op{Method: "GetFederationTrust", Params: "GetFederationTrustParams", IdentityField: "Identity"},
+		DataSourceOnly: true,
+		RawJSON:        true,
+		Plural:         true,
+		Attributes: []Attribute{
+			{TFName: "secret", Field: "Secret", APIName: "Secret", Type: TypeStringSet, WriteOnly: true},
+		},
+	}
+	files, err := Generate(cfg, []Resource{r})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	found := false
+	for _, f := range files {
+		if strings.HasSuffix(f.Name, "s_data_source.go") {
+			found = true
+			if strings.Contains(string(f.Content), "e.Secret") {
+				t.Errorf("%s sets an attribute the raw-json model does not have", f.Name)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no plural data source was generated")
+	}
+}

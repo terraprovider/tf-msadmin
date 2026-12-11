@@ -25,6 +25,7 @@ func generatedResources() []func() resource.Resource {
 func generatedDataSources() []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewVaultDataSource,
+		NewVaultListDataSource,
 	}
 }
 
@@ -34,9 +35,19 @@ func generatedDataSources() []func() datasource.DataSource {
 // after import or from before the attribute was write-only) says nothing about
 // what the object was created with; setting it then only records it. An
 // unconfigured value is unknown here whenever anything else changes, and it
-// keeps its state value, so it never replaces.
+// keeps its state value, so it never replaces. A configured non-zero value over
+// an unrecorded one is only recorded, not sent, so the plan warns about it.
 func replaceIfWriteOnlyRecorded(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-	resp.RequiresReplace = !req.ConfigValue.IsNull() && req.StateValue.ValueString() != ""
+	if req.ConfigValue.IsNull() {
+		return
+	}
+	if req.StateValue.ValueString() != "" {
+		resp.RequiresReplace = true
+		return
+	}
+	if req.PlanValue.ValueString() != "" {
+		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting: the object was imported, or created without it. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
+	}
 }
 
 // replaceIfWriteOnlyRecordedBool forces replacement for a changed write-only
@@ -45,9 +56,19 @@ func replaceIfWriteOnlyRecorded(_ context.Context, req planmodifier.StringReques
 // after import or from before the attribute was write-only) says nothing about
 // what the object was created with; setting it then only records it. An
 // unconfigured value is unknown here whenever anything else changes, and it
-// keeps its state value, so it never replaces.
+// keeps its state value, so it never replaces. A configured non-zero value over
+// an unrecorded one is only recorded, not sent, so the plan warns about it.
 func replaceIfWriteOnlyRecordedBool(_ context.Context, req planmodifier.BoolRequest, resp *boolplanmodifier.RequiresReplaceIfFuncResponse) {
-	resp.RequiresReplace = !req.ConfigValue.IsNull() && req.StateValue.ValueBool()
+	if req.ConfigValue.IsNull() {
+		return
+	}
+	if req.StateValue.ValueBool() {
+		resp.RequiresReplace = true
+		return
+	}
+	if req.PlanValue.ValueBool() {
+		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting: the object was imported, or created without it. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
+	}
 }
 
 // replaceIfWriteOnlyRecordedInt64 forces replacement for a changed write-only
@@ -56,9 +77,19 @@ func replaceIfWriteOnlyRecordedBool(_ context.Context, req planmodifier.BoolRequ
 // after import or from before the attribute was write-only) says nothing about
 // what the object was created with; setting it then only records it. An
 // unconfigured value is unknown here whenever anything else changes, and it
-// keeps its state value, so it never replaces.
+// keeps its state value, so it never replaces. A configured non-zero value over
+// an unrecorded one is only recorded, not sent, so the plan warns about it.
 func replaceIfWriteOnlyRecordedInt64(_ context.Context, req planmodifier.Int64Request, resp *int64planmodifier.RequiresReplaceIfFuncResponse) {
-	resp.RequiresReplace = !req.ConfigValue.IsNull() && req.StateValue.ValueInt64() != 0
+	if req.ConfigValue.IsNull() {
+		return
+	}
+	if req.StateValue.ValueInt64() != 0 {
+		resp.RequiresReplace = true
+		return
+	}
+	if req.PlanValue.ValueInt64() != 0 {
+		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting: the object was imported, or created without it. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
+	}
 }
 
 // replaceIfWriteOnlyRecordedSet forces replacement for a changed write-only
@@ -67,7 +98,17 @@ func replaceIfWriteOnlyRecordedInt64(_ context.Context, req planmodifier.Int64Re
 // after import or from before the attribute was write-only) says nothing about
 // what the object was created with; setting it then only records it. An
 // unconfigured value is unknown here whenever anything else changes, and it
-// keeps its state value, so it never replaces.
+// keeps its state value, so it never replaces. A configured non-zero value over
+// an unrecorded one is only recorded, not sent, so the plan warns about it.
 func replaceIfWriteOnlyRecordedSet(_ context.Context, req planmodifier.SetRequest, resp *setplanmodifier.RequiresReplaceIfFuncResponse) {
-	resp.RequiresReplace = !req.ConfigValue.IsNull() && len(req.StateValue.Elements()) > 0
+	if req.ConfigValue.IsNull() {
+		return
+	}
+	if len(req.StateValue.Elements()) > 0 {
+		resp.RequiresReplace = true
+		return
+	}
+	if len(req.PlanValue.Elements()) > 0 {
+		resp.Diagnostics.AddAttributeWarning(req.Path, "Create-time value only recorded in an in-place update: "+req.Path.String(), "The state records no value for this create-time setting: the object was imported, or created without it. If this plan updates the object in place, it stores the configured value in the state but does not send it: the object takes it only when it is created. If the object does not have this value yet, recreate it with -replace. If the plan replaces the object anyway, the new object is created with the value.")
+	}
 }

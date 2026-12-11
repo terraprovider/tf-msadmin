@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/terraprovider/tf-msadmin/genframework/internal/replacetest/api"
+	"github.com/terraprovider/tf-msadmin/genframework/internal/replacetest/clients"
 )
 
 func isNotFound(err error) bool { return errors.Is(err, api.ErrNotFound) }
@@ -49,8 +50,9 @@ func toStringSlice(ctx context.Context, s types.Set, diags *diag.Diagnostics) []
 	return out
 }
 
-// fixtureProvider serves the generated resources without configuration.
-type fixtureProvider struct{}
+// fixtureProvider serves the generated resources and data sources against svc,
+// without configuration.
+type fixtureProvider struct{ svc *api.Service }
 
 func (p *fixtureProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
 	resp.TypeName = "fx"
@@ -58,7 +60,9 @@ func (p *fixtureProvider) Metadata(_ context.Context, _ provider.MetadataRequest
 
 func (p *fixtureProvider) Schema(context.Context, provider.SchemaRequest, *provider.SchemaResponse) {}
 
-func (p *fixtureProvider) Configure(context.Context, provider.ConfigureRequest, *provider.ConfigureResponse) {
+func (p *fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest, resp *provider.ConfigureResponse) {
+	c := &clients.Client{Svc: p.svc}
+	resp.ResourceData, resp.DataSourceData = c, c
 }
 
 func (p *fixtureProvider) Resources(context.Context) []func() resource.Resource {

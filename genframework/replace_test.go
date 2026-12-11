@@ -1,6 +1,7 @@
 package genframework
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 const (
 	vaultGolden    = "internal/replacetest/provider/vault_resource.go"
 	vaultDSGolden  = "internal/replacetest/provider/vault_data_source.go"
+	vaultsGolden   = "internal/replacetest/provider/vaults_data_source.go"
 	vaultRegGolden = "internal/replacetest/provider/zz_generated_resources.go"
 )
 
@@ -32,7 +34,13 @@ func vaultFixture() (Config, Resource) {
 			{TFName: "copy_owner", Field: "CopyOwner", APIName: "CopyOwner", Type: TypeBool, Computed: true, WriteOnly: true, Replace: true, Description: "CopyOwner.", InCreate: true},
 			{TFName: "quota", Field: "Quota", APIName: "Quota", Type: TypeInt, Computed: true, WriteOnly: true, Replace: true, Description: "Quota.", InCreate: true},
 			{TFName: "owners", Field: "Owners", APIName: "Owners", Type: TypeStringSet, Computed: true, WriteOnly: true, Replace: true, Description: "Owners.", InCreate: true},
+			// Returned, but as "<label>_<guid>" (exo: a unified group's Name).
+			{TFName: "label", Field: "Label", APIName: "Label", Type: TypeString, Computed: true, WriteOnly: true, DataSourceReads: true, Replace: true, Description: "Label.", InCreate: true},
+			// Updatable, returned as "<alias>@vault": the post-update wait must not
+			// wait for the configured form.
+			{TFName: "alias", Field: "Alias", APIName: "Alias", Type: TypeString, Computed: true, WriteOnly: true, DataSourceReads: true, Description: "Alias.", InCreate: true, InUpdate: true},
 		},
+		Plural: true,
 		Create: Op{Method: "NewVault", Params: "NewVaultParams"},
 		Read:   Op{Method: "GetVault", Params: "GetVaultParams", IdentityField: "Identity"},
 		Update: Op{Method: "SetVault", Params: "SetVaultParams", IdentityField: "Identity"},
@@ -46,7 +54,7 @@ func vaultFixture() (Config, Resource) {
 // (internal/replacetest/provider). Regenerate with -update.
 func TestReplaceGolden(t *testing.T) {
 	cfg, r := vaultFixture()
-	for name, golden := range map[string]string{"vault_resource.go": vaultGolden, "vault_data_source.go": vaultDSGolden, "zz_generated_resources.go": vaultRegGolden} {
+	for name, golden := range map[string]string{"vault_resource.go": vaultGolden, "vault_data_source.go": vaultDSGolden, "vaults_data_source.go": vaultsGolden, "zz_generated_resources.go": vaultRegGolden} {
 		src := generateResource(t, cfg, r, name)
 		if *update {
 			if err := os.WriteFile(golden, []byte(src), 0o644); err != nil {
@@ -80,11 +88,12 @@ func TestWriteOnlyReplaceHelperPerType(t *testing.T) {
 			t.Errorf("resource missing %q", want)
 		}
 	}
+	recorded := "\tif req.ConfigValue.IsNull() {\n\t\treturn\n\t}\n\tif %s {\n\t\tresp.RequiresReplace = true\n\t\treturn\n\t}\n\tif %s {\n\t\tresp.Diagnostics.AddAttributeWarning(req.Path, \"Create-time value only recorded in an in-place update: \"+req.Path.String(), "
 	wantAll(t, reg,
-		"resp.RequiresReplace = !req.ConfigValue.IsNull() && req.StateValue.ValueString() != \"\"\n",
-		"resp.RequiresReplace = !req.ConfigValue.IsNull() && req.StateValue.ValueBool()\n",
-		"resp.RequiresReplace = !req.ConfigValue.IsNull() && req.StateValue.ValueInt64() != 0\n",
-		"resp.RequiresReplace = !req.ConfigValue.IsNull() && len(req.StateValue.Elements()) > 0\n",
+		fmt.Sprintf(recorded, `req.StateValue.ValueString() != ""`, `req.PlanValue.ValueString() != ""`),
+		fmt.Sprintf(recorded, "req.StateValue.ValueBool()", "req.PlanValue.ValueBool()"),
+		fmt.Sprintf(recorded, "req.StateValue.ValueInt64() != 0", "req.PlanValue.ValueInt64() != 0"),
+		fmt.Sprintf(recorded, "len(req.StateValue.Elements()) > 0", "len(req.PlanValue.Elements()) > 0"),
 		`"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"`,
 		`"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"`,
 	)
@@ -98,4 +107,59 @@ func TestWriteOnlyReplaceHelperPerType(t *testing.T) {
 		}
 	}
 	wantAll(t, reg, "func replaceIfWriteOnlyRecorded(", "func replaceIfWriteOnlyRecordedBool(")
+}
+
+// TestDataSourceReads checks the generated code of a WriteOnly attribute with
+// DataSourceReads: read<Noun> reads it, the resource stores the configured
+// value (null when unconfigured) and keeps the prior one on Read, and the
+// plural data source keeps it while it nulls a write-only value it never reads.
+func TestDataSourceReads(t *testing.T) {
+	cfg, r := vaultFixture()
+	src := generateResource(t, cfg, r, "vault_resource.go")
+	wantAll(t, src, `m.Label = types.StringValue(getString(obj, "Label"))`)
+	if strings.Contains(src, "m.Secret = ") {
+		t.Error("readVault reads a write-only attribute without DataSourceReads")
+	}
+	wantAll(t, src,
+		"\tread.Label = cfg.Label\n\tif read.Label.IsUnknown() {\n\t\tread.Label = types.StringNull()\n\t}\n",
+		"\tread.Label = prior.Label\n",
+	)
+	if strings.Contains(src, "reconcile.KeepStr(cfg.Label") || strings.Contains(src, "reconcile.KeepStrFold(prior.Label") {
+		t.Error("a DataSourceReads attribute must not fall back to the read value")
+	}
+	plural := generateResource(t, cfg, r, "vaults_data_source.go")
+	wantAll(t, plural, "\t\te.Owners = types.SetNull(types.StringType)\n", "\t\te.Secret = types.StringNull()\n")
+	if strings.Contains(plural, "e.Label = ") {
+		t.Error("the plural data source overwrites the DataSourceReads value it read")
+	}
+}
+
+func TestDataSourceReadsRequiresWriteOnly(t *testing.T) {
+	cfg, r := vaultFixture()
+	r.Attributes[1].DataSourceReads = true // notes
+	if _, err := Generate(cfg, []Resource{r}); err == nil || !strings.Contains(err.Error(), "DataSourceReads requires WriteOnly") {
+		t.Errorf("want the DataSourceReads validation error, got %v", err)
+	}
+}
+
+func TestSettleReadsRejectsWriteOnly(t *testing.T) {
+	cfg, r := vaultFixture()
+	for i := range r.Attributes {
+		if r.Attributes[i].TFName == "alias" {
+			r.Attributes[i].SettleReads = 3
+		}
+	}
+	if _, err := Generate(cfg, []Resource{r}); err == nil || !strings.Contains(err.Error(), "SettleReads cannot be combined with WriteOnly") {
+		t.Errorf("want the SettleReads/WriteOnly validation error, got %v", err)
+	}
+}
+
+// Update's wait checks no write-only value: none is read back as configured.
+func TestUpdateWaitSkipsWriteOnly(t *testing.T) {
+	cfg, r := vaultFixture()
+	update := methodBody(t, generateResource(t, cfg, r, "vault_resource.go"), "Update")
+	wantAll(t, update, "\t\t\"Notes\": cfg.Notes,\n")
+	if strings.Contains(update, `"Alias": cfg.Alias`) || strings.Contains(update, "cfg.Alias.ValueString()") {
+		t.Errorf("Update waits for a write-only value:\n%s", update)
+	}
 }

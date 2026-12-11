@@ -304,12 +304,6 @@ func (r *widgetResource) Update(ctx context.Context, req resource.UpdateRequest,
 			return prev(obj) && (obj["Hidden"] == nil || getBool(obj, "Hidden") == want)
 		}
 	}
-	if !cfg.Publish.IsUnknown() && !cfg.Publish.IsNull() && !cfg.Publish.Equal(state.Publish) {
-		prev, want := reflected, cfg.Publish.ValueBool()
-		reflected = func(obj map[string]any) bool {
-			return prev(obj) && (obj["Publish"] == nil || getBool(obj, "Publish") == want)
-		}
-	}
 	r.refresh(ctx, id, &plan, &resp.Diagnostics, reflected)
 	if !cfg.ID.IsUnknown() && !cfg.ID.IsNull() {
 		plan.ID = cfg.ID

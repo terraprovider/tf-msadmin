@@ -10,6 +10,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+
+	"github.com/terraprovider/tf-msadmin/genframework/internal/replacetest/api"
 )
 
 // vals are attribute values of the vault; a missing key is null.
@@ -56,7 +58,7 @@ func object(typ tftypes.Object, v vals) tftypes.Value {
 	return tftypes.NewValue(typ, all)
 }
 
-func dynamic(t *testing.T, typ tftypes.Object, v tftypes.Value) *tfprotov6.DynamicValue {
+func dynamic(t *testing.T, typ tftypes.Type, v tftypes.Value) *tfprotov6.DynamicValue {
 	t.Helper()
 	dv, err := tfprotov6.NewDynamicValue(typ, v)
 	if err != nil {
@@ -65,56 +67,10 @@ func dynamic(t *testing.T, typ tftypes.Object, v tftypes.Value) *tfprotov6.Dynam
 	return &dv
 }
 
-// plan plans config over prior the way Terraform does and returns the
-// attributes the provider says force replacement, sorted. The proposed new
-// state is what Terraform core sends: the configured values, and for a
-// Computed attribute that is not configured, its prior value.
-func plan(t *testing.T, prior, config vals) []string {
+// attrsOf unmarshals an object value of typ into its attributes.
+func attrsOf(t *testing.T, typ tftypes.Type, dv *tfprotov6.DynamicValue) map[string]tftypes.Value {
 	t.Helper()
-	replace, _ := planned(t, prior, config)
-	return replace
-}
-
-// planned is plan that also returns the planned values by attribute.
-func planned(t *testing.T, prior, config vals) ([]string, map[string]tftypes.Value) {
-	t.Helper()
-	ctx := context.Background()
-	typ, computed := vaultType(t)
-	proposed := vals{}
-	for name := range typ.AttributeTypes {
-		if v, ok := config[name]; ok {
-			proposed[name] = v
-		} else if v, ok := prior[name]; ok && computed[name] {
-			proposed[name] = v
-		}
-	}
-	srv, err := providerserver.NewProtocol6WithError(&fixtureProvider{})()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := srv.GetProviderSchema(ctx, &tfprotov6.GetProviderSchemaRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	resp, err := srv.PlanResourceChange(ctx, &tfprotov6.PlanResourceChangeRequest{
-		TypeName:         "fx_vault",
-		PriorState:       dynamic(t, typ, object(typ, prior)),
-		ProposedNewState: dynamic(t, typ, object(typ, proposed)),
-		Config:           dynamic(t, typ, object(typ, config)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range resp.Diagnostics {
-		if d.Severity == tfprotov6.DiagnosticSeverityError {
-			t.Fatalf("plan: %s: %s", d.Summary, d.Detail)
-		}
-	}
-	var out []string
-	for _, p := range resp.RequiresReplace {
-		out = append(out, p.String())
-	}
-	sort.Strings(out)
-	v, err := resp.PlannedState.Unmarshal(typ)
+	v, err := dv.Unmarshal(typ)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +78,95 @@ func planned(t *testing.T, prior, config vals) ([]string, map[string]tftypes.Val
 	if err := v.As(&attrs); err != nil {
 		t.Fatal(err)
 	}
-	return out, attrs
+	return attrs
+}
+
+// server serves the fixture provider against svc, configured.
+func server(t *testing.T, svc *api.Service) tfprotov6.ProviderServer {
+	t.Helper()
+	ctx := context.Background()
+	srv, err := providerserver.NewProtocol6WithError(&fixtureProvider{svc: svc})()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.GetProviderSchema(ctx, &tfprotov6.GetProviderSchemaRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	empty := tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}
+	resp, err := srv.ConfigureProvider(ctx, &tfprotov6.ConfigureProviderRequest{Config: dynamic(t, empty, tftypes.NewValue(empty, map[string]tftypes.Value{}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failOnError(t, "configure", resp.Diagnostics)
+	return srv
+}
+
+func failOnError(t *testing.T, step string, diags []*tfprotov6.Diagnostic) {
+	t.Helper()
+	for _, d := range diags {
+		if d.Severity == tfprotov6.DiagnosticSeverityError {
+			t.Fatalf("%s: %s: %s", step, d.Summary, d.Detail)
+		}
+	}
+}
+
+// planned is the provider's answer to a plan.
+type planned struct {
+	replace  []string                 // attributes that force replacement, sorted
+	values   map[string]tftypes.Value // planned values
+	warnings []string                 // warning summaries, sorted
+	state    *tfprotov6.DynamicValue  // the planned state, for an apply
+}
+
+// plan plans config over prior the way Terraform does. The proposed new state
+// is what Terraform core sends: the configured values, and for a Computed
+// attribute that is not configured, its prior value. A nil prior plans a create.
+func plan(t *testing.T, srv tfprotov6.ProviderServer, prior, config vals) planned {
+	t.Helper()
+	typ, computed := vaultType(t)
+	proposed := vals{}
+	for name := range typ.AttributeTypes {
+		if v, ok := config[name]; ok {
+			proposed[name] = v
+		} else if v, ok := prior[name]; ok && computed[name] {
+			proposed[name] = v
+		} else if prior == nil && computed[name] {
+			proposed[name] = tftypes.NewValue(typ.AttributeTypes[name], tftypes.UnknownValue)
+		}
+	}
+	priorState := object(typ, prior)
+	if prior == nil {
+		priorState = tftypes.NewValue(typ, nil)
+	}
+	resp, err := srv.PlanResourceChange(context.Background(), &tfprotov6.PlanResourceChangeRequest{
+		TypeName:         "fx_vault",
+		PriorState:       dynamic(t, typ, priorState),
+		ProposedNewState: dynamic(t, typ, object(typ, proposed)),
+		Config:           dynamic(t, typ, object(typ, config)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failOnError(t, "plan", resp.Diagnostics)
+	var p planned
+	for _, a := range resp.RequiresReplace {
+		p.replace = append(p.replace, a.String())
+	}
+	sort.Strings(p.replace)
+	for _, d := range resp.Diagnostics {
+		if d.Severity == tfprotov6.DiagnosticSeverityWarning {
+			p.warnings = append(p.warnings, d.Summary)
+		}
+	}
+	sort.Strings(p.warnings)
+	p.values, p.state = attrsOf(t, typ, resp.PlannedState), resp.PlannedState
+	return p
+}
+
+// planOnly plans against a provider whose service is never called.
+func planOnly(t *testing.T, prior, config vals) planned {
+	t.Helper()
+	return plan(t, server(t, &api.Service{}), prior, config)
 }
 
 // imported is the state of an imported vault: what Read finds, and nothing of
@@ -134,40 +178,82 @@ func imported() vals {
 // created is the state of a vault created with every write-only attribute.
 func created() vals {
 	s := imported()
-	s["secret"], s["copy_owner"], s["quota"], s["owners"] = str("s"), boolean(true), num(5), set("a")
+	s["secret"], s["copy_owner"], s["quota"], s["owners"], s["label"] = str("s"), boolean(true), num(5), set("a"), str("blue")
 	return s
 }
 
 // configured is the configuration of created.
 func configured() vals {
-	return vals{"name": str("v1"), "notes": str("n"), "secret": str("s"), "copy_owner": boolean(true), "quota": num(5), "owners": set("a")}
+	return vals{"name": str("v1"), "notes": str("n"), "secret": str("s"), "copy_owner": boolean(true), "quota": num(5), "owners": set("a"), "label": str("blue")}
 }
 
-func wantReplace(t *testing.T, got []string, want ...string) {
+// writeOnly are the write-only attributes of the vault.
+var writeOnly = []string{"copy_owner", "label", "owners", "quota", "secret"}
+
+func wantList(t *testing.T, what string, got []string, want ...string) {
 	t.Helper()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("requires replace: got %v, want %v", got, want)
+		t.Errorf("%s: got %v, want %v", what, got, want)
 	}
 }
 
-// After an import the state holds no write-only value, so configuring them
-// only records them (#33). Each type is covered.
-func TestPlanAfterImportDoesNotReplace(t *testing.T) {
-	wantReplace(t, plan(t, imported(), configured()))
+func wantReplace(t *testing.T, p planned, want ...string) {
+	t.Helper()
+	wantList(t, "requires replace", p.replace, want...)
 }
 
-// A recorded value that changes still forces replacement, for every type.
+// onlyRecorded are the warning summaries for values that are only recorded.
+func onlyRecorded(names ...string) []string {
+	var out []string
+	for _, n := range names {
+		out = append(out, "Create-time value only recorded in an in-place update: "+n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// After an import the state holds no write-only value, so configuring them
+// only records them (#33), and the plan says so for each. Each type is covered.
+func TestPlanAfterImportDoesNotReplace(t *testing.T) {
+	p := planOnly(t, imported(), configured())
+	wantReplace(t, p)
+	wantList(t, "warnings", p.warnings, onlyRecorded(writeOnly...)...)
+}
+
+// Another attribute that forces replacement does not hide the warning (a plan
+// modifier cannot see it); the warning says it holds for an in-place update.
+func TestPlanWarningAlongsideAReplacement(t *testing.T) {
+	config := vals{"name": str("v1"), "notes": str("n"), "region": str("east"), "label": str("blue")}
+	p := planOnly(t, imported(), config)
+	wantReplace(t, p, `AttributeName("region")`)
+	wantList(t, "warnings", p.warnings, onlyRecorded("label")...)
+}
+
+// A zero value configured over an unrecorded one changes nothing on the
+// object, so it needs no warning.
+func TestPlanZeroConfigAfterImportDoesNotWarn(t *testing.T) {
+	config := vals{"name": str("v1"), "notes": str("n"), "secret": str(""), "copy_owner": boolean(false), "quota": num(0), "owners": set(), "label": str("")}
+	p := planOnly(t, imported(), config)
+	wantReplace(t, p)
+	wantList(t, "warnings", p.warnings)
+}
+
+// A recorded value that changes still forces replacement, for every type,
+// and is no "only recorded" case.
 func TestPlanReplacesWhenARecordedValueChanges(t *testing.T) {
 	for name, v := range map[string]tftypes.Value{
 		"secret":     str("t"),
 		"copy_owner": boolean(false),
 		"quota":      num(6),
 		"owners":     set("b"),
+		"label":      str("green"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			config := configured()
 			config[name] = v
-			wantReplace(t, plan(t, created(), config), `AttributeName("`+name+`")`)
+			p := planOnly(t, created(), config)
+			wantReplace(t, p, `AttributeName("`+name+`")`)
+			wantList(t, "warnings", p.warnings)
 		})
 	}
 }
@@ -177,27 +263,28 @@ func TestPlanReplacesWhenARecordedValueChanges(t *testing.T) {
 // so setting a value only records it.
 func TestPlanZeroStateDoesNotReplace(t *testing.T) {
 	prior := imported()
-	prior["secret"], prior["copy_owner"], prior["quota"], prior["owners"] = str(""), boolean(false), num(0), set()
-	wantReplace(t, plan(t, prior, configured()))
+	prior["secret"], prior["copy_owner"], prior["quota"], prior["owners"], prior["label"] = str(""), boolean(false), num(0), set(), str("")
+	p := planOnly(t, prior, configured())
+	wantReplace(t, p)
+	wantList(t, "warnings", p.warnings, onlyRecorded(writeOnly...)...)
 }
 
 // When another attribute changes, the framework plans every unconfigured
 // Computed attribute as unknown before the plan modifiers run. Neither a
 // recorded write-only value nor a readable create-time one that is not
 // configured may ask for replacement then. (Terraform drops such a request
-// when UseStateForUnknown puts the prior value back, which it does for every
-// attribute here; without it the object would be replaced.)
+// when UseStateForUnknown puts the prior value back; zone has none, so for it
+// the object would be replaced.)
 func TestPlanUnrelatedChangeDoesNotReplace(t *testing.T) {
 	config := vals{"name": str("v1"), "notes": str("changed")}
-	replace, values := planned(t, created(), config)
-	wantReplace(t, replace)
-	// zone has no UseStateForUnknown: it stays unknown, so Terraform would
-	// honour a replacement path for it. region gets its prior value back.
-	if values["zone"].IsKnown() {
-		t.Errorf("zone is planned as %v, want unknown", values["zone"])
+	p := planOnly(t, created(), config)
+	wantReplace(t, p)
+	wantList(t, "warnings", p.warnings)
+	if p.values["zone"].IsKnown() {
+		t.Errorf("zone is planned as %v, want unknown", p.values["zone"])
 	}
-	if !values["region"].Equal(str("west")) {
-		t.Errorf("region is planned as %v, want its prior value", values["region"])
+	if !p.values["region"].Equal(str("west")) {
+		t.Errorf("region is planned as %v, want its prior value", p.values["region"])
 	}
 }
 
@@ -208,7 +295,7 @@ func TestPlanReplacesWhenAReadableValueChanges(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			config := configured()
 			config[name] = v
-			wantReplace(t, plan(t, created(), config), `AttributeName("`+name+`")`)
+			wantReplace(t, planOnly(t, created(), config), `AttributeName("`+name+`")`)
 		})
 	}
 }

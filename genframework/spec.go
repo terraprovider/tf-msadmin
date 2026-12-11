@@ -52,6 +52,14 @@ type Attribute struct {
 	// write-only) does not force replacement: setting the value then only
 	// records it.
 	WriteOnly bool
+	// DataSourceReads, on a WriteOnly attribute, marks one the API does return,
+	// but not in the configured form (exo: a group's Name as "<name>_<object
+	// id>", ManagedBy as recipient names). The shared read<Noun> reads it, so
+	// the data sources show the API form. The resource treats it as WriteOnly:
+	// Read keeps the prior state value, and Create/Update store the configured
+	// value, or null when it is not configured (not the read one: a recorded
+	// value would make a later configured one force replacement).
+	DataSourceReads bool
 	// SettleReads raises the number of consecutive reflecting reads the wait
 	// after a Set-* needs (resourcex.ReflectedReads, 2, by default) when that
 	// call carried this attribute: in an Update that changed it, and in a Create
