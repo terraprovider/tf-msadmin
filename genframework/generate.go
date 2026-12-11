@@ -597,13 +597,29 @@ func (a Attribute) modeFields() string {
 	return "Optional: true, Computed: true, "
 }
 
-// replaceIfRecorded reports whether a create-time write-only string replaces
+// replaceIfRecorded reports whether a create-time write-only attribute replaces
 // only when state records a value: nothing reads it back, so an empty state
 // value (an imported object, or state from before the attribute was
 // write-only) says nothing about what the object was created with. Setting it
-// then only records the value; replacing would recreate the object.
+// then only records the value; replacing would recreate the object. It holds
+// for every type (see replaceIfRecordedHelper).
 func (a Attribute) replaceIfRecorded() bool {
-	return a.Replace && a.WriteOnly && a.Type == TypeString
+	return a.Replace && a.WriteOnly
+}
+
+// replaceIfRecordedHelper names the registration helper that implements
+// replaceIfRecorded for the attribute's type.
+func (a Attribute) replaceIfRecordedHelper() string {
+	switch a.Type {
+	case TypeBool:
+		return "replaceIfWriteOnlyRecordedBool"
+	case TypeInt:
+		return "replaceIfWriteOnlyRecordedInt64"
+	case TypeStringSet:
+		return "replaceIfWriteOnlyRecordedSet"
+	default:
+		return "replaceIfWriteOnlyRecorded"
+	}
 }
 
 func (a Attribute) planModifiers() string {
@@ -615,16 +631,25 @@ func (a Attribute) planModifiers() string {
 			"Changing it on an existing object fails the plan instead of replacing the object.",
 			"Changing it on an existing object fails the plan instead of replacing the object."))
 	case a.replaceIfRecorded():
-		// See replaceIfWriteOnlyRecorded in the registration file.
-		mods = append(mods, pkg+".RequiresReplaceIf(replaceIfWriteOnlyRecorded, "+
+		// See replaceIfWriteOnlyRecorded* in the registration file.
+		mods = append(mods, pkg+".RequiresReplaceIf("+a.replaceIfRecordedHelper()+", "+
 			"\"Changing it forces replacement, unless state records no value (e.g. after import).\", "+
 			"\"Changing it forces replacement, unless state records no value (e.g. after import).\")")
-	case a.Replace:
+	case a.Replace && a.Required:
 		mods = append(mods, pkg+".RequiresReplace()")
+	case a.Replace:
+		// Optional+Computed (see modeFields): when anything else changes, the
+		// framework plans an unconfigured value as unknown before the modifiers
+		// run, so RequiresReplace would ask to replace the object for a value
+		// nobody set. Terraform drops that request only when UseStateForUnknown
+		// (emitted only with Computed) restores the prior value. Only a
+		// configured value can change the attribute.
+		mods = append(mods, pkg+".RequiresReplaceIfConfigured()")
 	}
 	// Computed attributes keep their prior value when the plan leaves them
-	// unknown, so an unrelated update does not churn them (and, for
-	// RequiresReplace ones, does not spuriously force replacement).
+	// unknown, so an unrelated update does not churn them. This runs after the
+	// replace modifier, which therefore must not ask to replace for an unknown,
+	// unconfigured value (see the Replace cases above).
 	if a.Computed {
 		mods = append(mods, pkg+".UseStateForUnknown()")
 	}

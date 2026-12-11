@@ -72,8 +72,8 @@ func TestGenerateRoleGroupIsValidGo(t *testing.T) {
 		"resourcex.RetryWriteCall(ctx, consistency.Config{}, r.client.EXO.SetRoleGroup, sp, isNotFound)",
 		"resourcex.LoadUntil(ctx, consistency.Config{}, get, reflected)",
 		"reconcile.KeepStr(cfg.Description, read.Description)",
-		"stringplanmodifier.RequiresReplace()", // name replace
-		"setplanmodifier.RequiresReplace()",    // roles replace
+		"stringplanmodifier.RequiresReplace()",          // name replace
+		"setplanmodifier.RequiresReplaceIfConfigured()", // roles (optional) replace
 		`resp.TypeName = req.ProviderTypeName + "_role_group"`,
 	} {
 		if !strings.Contains(res, want) {
