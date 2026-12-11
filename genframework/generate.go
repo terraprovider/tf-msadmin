@@ -189,8 +189,19 @@ func (r Resource) validateSwitches() error {
 	var memberSwitches []Switch
 	if mc := r.Members; mc != nil {
 		if mc.CreateField != "" {
-			if r.Config || r.Create.Method == "" {
-				return fmt.Errorf("Members.CreateField requires a Create op and cannot be combined with Config")
+			// Only a resource with a New call takes the members there, and only
+			// in a params field nothing else fills.
+			switch {
+			case r.Assignment:
+				return fmt.Errorf("Members.CreateField: an Assignment resource has no New call")
+			case r.DataSourceOnly:
+				return fmt.Errorf("Members.CreateField: a DataSourceOnly resource only reads")
+			case r.Config:
+				return fmt.Errorf("Members.CreateField: a Config resource has no New call")
+			case r.Create.Method == "":
+				return fmt.Errorf("Members.CreateField: the resource has no Create op")
+			case create[mc.CreateField] != "":
+				return fmt.Errorf("Members.CreateField: %s is already sent as %s", mc.CreateField, create[mc.CreateField])
 			}
 			create[mc.CreateField] = "the members"
 		}

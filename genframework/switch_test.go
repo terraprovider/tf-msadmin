@@ -177,11 +177,30 @@ func TestSwitchValidation(t *testing.T) {
 			r.Create.Switches = bypass
 			return r
 		}, "Create.Switches: an Assignment resource sends no switches"},
-		{"DataSourceOnly resource", group(func(r *Resource) { r.DataSourceOnly = true }), "Update.Switches: a DataSourceOnly resource only reads"},
+		{"DataSourceOnly resource", group(func(r *Resource) {
+			r.DataSourceOnly = true
+			r.Members.CreateField = ""
+		}), "Update.Switches: a DataSourceOnly resource only reads"},
 
 		// CreateField without a New call to take the members.
-		{"CreateField on a Config resource", group(func(r *Resource) { r.Config = true }), "Members.CreateField requires a Create op and cannot be combined with Config"},
-		{"CreateField without a Create op", group(func(r *Resource) { r.Create = Op{} }), "Members.CreateField requires a Create op and cannot be combined with Config"},
+		{"CreateField on a Config resource", group(func(r *Resource) { r.Config = true }), "Members.CreateField: a Config resource has no New call"},
+		{"CreateField without a Create op", group(func(r *Resource) { r.Create = Op{} }), "Members.CreateField: the resource has no Create op"},
+		{"CreateField on an Assignment resource", func() Resource {
+			_, r := groupAssignmentFixture()
+			r.AssignmentGroup = false
+			r.Members = &MemberCollection{CreateField: "Members"}
+			return r
+		}, "Members.CreateField: an Assignment resource has no New call"},
+		{"CreateField on a DataSourceOnly resource", group(func(r *Resource) {
+			r.DataSourceOnly = true
+			r.Update.Switches, r.Delete.Switches, r.Members.UpdateSwitches = nil, nil, nil
+		}), "Members.CreateField: a DataSourceOnly resource only reads"},
+		// CreateField on a params field New already fills would overwrite it.
+		{"CreateField is an attribute sent by New", group(func(r *Resource) { r.Members.CreateField = "Notes" }), "Members.CreateField: Notes is already sent as attribute notes"},
+		{"CreateField is the identity sent by New", group(func(r *Resource) {
+			r.IdentityIsName = true
+			r.Members.CreateField = "Identity"
+		}), "Members.CreateField: Identity is already sent as the identity"},
 	} {
 		cfg, _ := distributionGroupFixture(nil)
 		_, err := Generate(cfg, []Resource{c.resource()})

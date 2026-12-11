@@ -63,7 +63,9 @@ func TestMemberCollectionWiring(t *testing.T) {
 	// members into plan, which therefore never differs from the state.
 	update := methodBody(t, res, "Update")
 	refresh := strings.Index(update, "r.refresh(ctx, id, &plan, &resp.Diagnostics, reflected)")
-	change := strings.Index(update, "if !cfg.Members.IsUnknown() && !cfg.Members.Equal(state.Members) {\n\t\tmem := toStringSlice(ctx, cfg.Members, &resp.Diagnostics)")
+	// Members that do not convert must not reach the replacement: it would run
+	// with an empty list and remove every member.
+	change := strings.Index(update, "if !cfg.Members.IsUnknown() && !cfg.Members.Equal(state.Members) {\n\t\tmem := toStringSlice(ctx, cfg.Members, &resp.Diagnostics)\n\t\tif resp.Diagnostics.HasError() {\n\t\t\treturn\n\t\t}\n")
 	if refresh < 0 || change < refresh {
 		t.Errorf("Update must replace the members from the planned values:\n%s", update)
 	}

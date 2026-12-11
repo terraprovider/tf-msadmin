@@ -557,6 +557,9 @@ func genUpdate(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg st
 		// current members into plan.
 		fmt.Fprintf(b, "\tif !cfg.%s.IsUnknown() && !cfg.%s.Equal(state.%s) {\n", mc.Field, mc.Field, mc.Field)
 		fmt.Fprintf(b, "\t\tmem := toStringSlice(ctx, cfg.%s, &resp.Diagnostics)\n", mc.Field)
+		// A set that does not convert (a null element) leaves mem empty, and the
+		// replacement would then remove every member.
+		fmt.Fprintf(b, "\t\tif resp.Diagnostics.HasError() {\n\t\t\treturn\n\t\t}\n")
 		genMemberReplace(b, "\t\t", r, svc, pkg, "id")
 		fmt.Fprintf(b, "\t\tread%sMembers(ctx, %s, id, &plan)\n\t}\n", r.Noun, svc)
 	}

@@ -221,8 +221,9 @@ type MemberCollection struct {
 	// call: the object exists with its members after one call, so a failing
 	// member write cannot leave an object behind that is missing from state.
 	// The AdoptIdentity branch of Create makes no New call and still replaces
-	// the members. Generate rejects it on a Config resource and without a
-	// Create op, where no New call exists.
+	// the members. Generate rejects it where no New call exists (a Config,
+	// Assignment or DataSourceOnly resource, or no Create op) and when New
+	// already fills that field from an attribute or the identity.
 	CreateField string
 }
 

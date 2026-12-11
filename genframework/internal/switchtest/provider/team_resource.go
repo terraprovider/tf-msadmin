@@ -169,6 +169,9 @@ func (r *teamResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 	if !cfg.Members.IsUnknown() && !cfg.Members.Equal(state.Members) {
 		mem := toStringSlice(ctx, cfg.Members, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 		mp := api.UpdateTeamMemberParams{Identity: id, Members: mem}
 		replace := func() error {
 			return resourcex.RetryWrite(ctx, consistency.Config{}, func(ctx context.Context) error {

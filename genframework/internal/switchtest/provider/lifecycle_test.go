@@ -276,6 +276,30 @@ func TestRepeatedCallDecides(t *testing.T) {
 	}
 }
 
+// A members set that does not convert (a null element) is an error, and the
+// replacement must not run with the empty list the failed conversion leaves:
+// that would remove every member.
+func TestMembersThatDoNotConvertAreNotWritten(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, &api.Service{Manager: true})
+	st, e := h.create(team("first", "m1", "m2"))
+	if e != "" {
+		t.Fatal(e)
+	}
+	_, mark := h.writes(0)
+	m := h.model(st)
+	broken := types.SetValueMust(types.StringType, []attr.Value{types.StringValue("m1"), types.StringNull()})
+	if _, e = h.update(st, map[string]attr.Value{"name": m.Name, "notes": m.Notes, "members": broken}); e == "" {
+		t.Error("update: want the conversion error, got none")
+	}
+	if got, _ := h.writes(mark); strings.Contains(got, "Update-TeamMember") {
+		t.Errorf("update: the members were replaced: %s", got)
+	}
+	if res, _ := h.svc.GetTeamMember(h.ctx, api.GetTeamMemberParams{Identity: "t1"}); len(res.Value) != 2 {
+		t.Errorf("update: want both members kept, got %v", res.Value)
+	}
+}
+
 // Remove keeps "not found means already gone", from the first call and from
 // the repeated one.
 func TestRemoveOfAMissingTeamSucceeds(t *testing.T) {
