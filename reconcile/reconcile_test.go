@@ -106,3 +106,22 @@ func TestReflectsFieldsIgnoresCase(t *testing.T) {
 		t.Error("the written regex should count as reflected")
 	}
 }
+
+func TestKeepSetFold(t *testing.T) {
+	cases := []struct {
+		name              string
+		prior, read, want types.Set
+	}{
+		{"case-only difference keeps prior", strSet("devops@x.com", "a@x.com"), strSet("DevOps@x.com", "a@x.com"), strSet("devops@x.com", "a@x.com")},
+		{"added member takes read", strSet("a@x.com"), strSet("A@x.com", "b@x.com"), strSet("A@x.com", "b@x.com")},
+		{"removed member takes read", strSet("a@x.com", "b@x.com"), strSet("A@x.com"), strSet("A@x.com")},
+		{"replaced member takes read", strSet("a@x.com", "b@x.com"), strSet("A@x.com", "c@x.com"), strSet("A@x.com", "c@x.com")},
+		{"null prior takes read", types.SetNull(types.StringType), strSet("a@x.com"), strSet("a@x.com")},
+		{"empty sets keep prior", strSet(), strSet(), strSet()},
+	}
+	for _, c := range cases {
+		if got := KeepSetFold(c.prior, c.read); !got.Equal(c.want) {
+			t.Errorf("%s: KeepSetFold(%v, %v) = %v, want %v", c.name, c.prior, c.read, got, c.want)
+		}
+	}
+}

@@ -1232,6 +1232,10 @@ func genHelpers(b *bytes.Buffer, cfg Config, r Resource, recv, model, svc, pkg s
 			fmt.Fprintf(b, "\tread.%s = reconcile.KeepStrFold(prior.%s, read.%s)\n", a.Field, a.Field, a.Field)
 		}
 	}
+	// Member identities read back in the directory's casing.
+	if r.Members != nil {
+		fmt.Fprintf(b, "\tread.%s = reconcile.KeepSetFold(prior.%s, read.%s)\n", r.Members.Field, r.Members.Field, r.Members.Field)
+	}
 	fmt.Fprintf(b, "}\n")
 
 	// read<Noun>Members reads the members sub-collection (needs the client, so it

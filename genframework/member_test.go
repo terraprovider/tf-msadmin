@@ -50,6 +50,7 @@ func TestMemberCollectionWiring(t *testing.T) {
 		"resourcex.RetryWrite(ctx, consistency.Config{}",
 		"UpdateRoleGroupMember(ctx, exo.UpdateRoleGroupMemberParams{Identity: ident, Members: mem})",
 		"reconcile.KeepSet(cfg.Members, read.Members)",
+		"reconcile.KeepSetFold(prior.Members, read.Members)",
 	} {
 		if !strings.Contains(res, want) {
 			t.Errorf("resource missing %q", want)

@@ -129,3 +129,39 @@ func ReflectsFields(want map[string]types.String, get func(obj map[string]any, f
 		return true
 	}
 }
+
+// KeepSetFold returns prior when read holds the same strings ignoring letter
+// case, otherwise read. It is applied on refresh (Read) to member sets: the
+// cmdlets match recipient identities case-insensitively but read them back in
+// the directory's casing ("devops@contoso.com" written, "DevOps@contoso.com"
+// read), so storing the read-back verbatim makes every plan show a case-only
+// update. An added or removed member still comes through.
+func KeepSetFold(prior, read types.Set) types.Set {
+	if prior.IsNull() || prior.IsUnknown() || read.IsNull() || read.IsUnknown() {
+		return read
+	}
+	p, r := prior.Elements(), read.Elements()
+	if len(p) != len(r) {
+		return read
+	}
+	seen := make(map[string]int, len(r))
+	for _, v := range r {
+		s, ok := v.(types.String)
+		if !ok || s.IsNull() || s.IsUnknown() {
+			return read
+		}
+		seen[strings.ToLower(s.ValueString())]++
+	}
+	for _, v := range p {
+		s, ok := v.(types.String)
+		if !ok || s.IsNull() || s.IsUnknown() {
+			return read
+		}
+		k := strings.ToLower(s.ValueString())
+		if seen[k] == 0 {
+			return read
+		}
+		seen[k]--
+	}
+	return prior
+}
