@@ -118,6 +118,7 @@ func TestKeepSetFold(t *testing.T) {
 		{"replaced member takes read", strSet("a@x.com", "b@x.com"), strSet("A@x.com", "c@x.com"), strSet("A@x.com", "c@x.com")},
 		{"null prior takes read", types.SetNull(types.StringType), strSet("a@x.com"), strSet("a@x.com")},
 		{"empty sets keep prior", strSet(), strSet(), strSet()},
+		{"unicode case folding keeps prior", strSet("ος@x.com", "Straße@x.com"), strSet("ΟΣ@x.com", "STRAẞE@x.com"), strSet("ος@x.com", "Straße@x.com")},
 	}
 	for _, c := range cases {
 		if got := KeepSetFold(c.prior, c.read); !got.Equal(c.want) {

@@ -12,6 +12,7 @@ package reconcile
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -150,18 +151,32 @@ func KeepSetFold(prior, read types.Set) types.Set {
 		if !ok || s.IsNull() || s.IsUnknown() {
 			return read
 		}
-		seen[strings.ToLower(s.ValueString())]++
+		seen[foldKey(s.ValueString())]++
 	}
 	for _, v := range p {
 		s, ok := v.(types.String)
 		if !ok || s.IsNull() || s.IsUnknown() {
 			return read
 		}
-		k := strings.ToLower(s.ValueString())
+		k := foldKey(s.ValueString())
 		if seen[k] == 0 {
 			return read
 		}
 		seen[k]--
 	}
 	return prior
+}
+
+// foldKey maps s to a key that is equal for two strings exactly when
+// strings.EqualFold reports them equal: each rune becomes the smallest rune of
+// its Unicode simple case-folding orbit. strings.ToLower is not enough ("ος"
+// and "ΟΣ" fold equal but lower-case differently).
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		lowest := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			lowest = min(lowest, f)
+		}
+		return lowest
+	}, s)
 }
