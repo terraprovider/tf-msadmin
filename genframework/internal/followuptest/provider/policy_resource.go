@@ -296,6 +296,7 @@ func (r *policyResource) reconcileState(cfg, read *policyModel) {
 
 func (r *policyResource) reconcileRead(prior, read *policyModel) {
 	read.Notes = reconcile.KeepStrFold(prior.Notes, read.Notes)
+	read.Members = reconcile.KeepSetFold(prior.Members, read.Members)
 }
 
 func readPolicyMembers(ctx context.Context, svc *pol.Service, identity string, m *policyModel) {

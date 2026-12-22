@@ -277,6 +277,7 @@ func (r *teamResource) reconcileState(cfg, read *teamModel) {
 func (r *teamResource) reconcileRead(prior, read *teamModel) {
 	read.Name = reconcile.KeepStrFold(prior.Name, read.Name)
 	read.Notes = reconcile.KeepStrFold(prior.Notes, read.Notes)
+	read.Members = reconcile.KeepSetFold(prior.Members, read.Members)
 }
 
 func readTeamMembers(ctx context.Context, svc *api.Service, identity string, m *teamModel) {

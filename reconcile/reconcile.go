@@ -12,6 +12,7 @@ package reconcile
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -128,4 +129,54 @@ func ReflectsFields(want map[string]types.String, get func(obj map[string]any, f
 		}
 		return true
 	}
+}
+
+// KeepSetFold returns prior when read holds the same strings ignoring letter
+// case, otherwise read. It is applied on refresh (Read) to member sets: the
+// cmdlets match recipient identities case-insensitively but read them back in
+// the directory's casing ("devops@contoso.com" written, "DevOps@contoso.com"
+// read), so storing the read-back verbatim makes every plan show a case-only
+// update. An added or removed member still comes through.
+func KeepSetFold(prior, read types.Set) types.Set {
+	if prior.IsNull() || prior.IsUnknown() || read.IsNull() || read.IsUnknown() {
+		return read
+	}
+	p, r := prior.Elements(), read.Elements()
+	if len(p) != len(r) {
+		return read
+	}
+	seen := make(map[string]int, len(r))
+	for _, v := range r {
+		s, ok := v.(types.String)
+		if !ok || s.IsNull() || s.IsUnknown() {
+			return read
+		}
+		seen[foldKey(s.ValueString())]++
+	}
+	for _, v := range p {
+		s, ok := v.(types.String)
+		if !ok || s.IsNull() || s.IsUnknown() {
+			return read
+		}
+		k := foldKey(s.ValueString())
+		if seen[k] == 0 {
+			return read
+		}
+		seen[k]--
+	}
+	return prior
+}
+
+// foldKey maps s to a key that is equal for two strings exactly when
+// strings.EqualFold reports them equal: each rune becomes the smallest rune of
+// its Unicode simple case-folding orbit. strings.ToLower is not enough ("ος"
+// and "ΟΣ" fold equal but lower-case differently).
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		lowest := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			lowest = min(lowest, f)
+		}
+		return lowest
+	}, s)
 }
